@@ -1,0 +1,1019 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>51 单片机积木编程器 · Thrasos</title>
+<style>
+  /* SECTION: reset */
+  *{box-sizing:border-box;}
+  html,body{height:100%;margin:0;}
+  body{
+    font-family:"PingFang SC","Microsoft YaHei",system-ui,-apple-system,sans-serif;
+    background:#eef2f7;color:#1f2937;overflow:hidden;
+  }
+  /* SECTION: layout */
+  #app{display:flex;flex-direction:column;height:100vh;height:100dvh;}
+  header{
+    flex:0 0 auto;display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+    padding:10px 16px;color:#fff;
+    background:linear-gradient(120deg,#0f172a 0%,#1e293b 55%,#312e81 100%);
+    box-shadow:0 2px 14px rgba(15,23,42,.28);
+    position:relative;z-index:20;
+  }
+  .brand{display:flex;align-items:center;gap:10px;min-width:0;}
+  .logo{width:30px;height:30px;border-radius:8px;background:linear-gradient(135deg,#38bdf8,#6366f1);
+    display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;flex:0 0 auto;}
+  .brand h1{font-size:15px;margin:0;font-weight:600;letter-spacing:.5px;white-space:nowrap;}
+  .brand p{margin:0;font-size:11px;color:#94a3b8;white-space:nowrap;}
+  .spacer{flex:1 1 auto;}
+  .tools{display:flex;gap:8px;flex-wrap:wrap;}
+  .tools button{
+    border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.08);color:#e2e8f0;
+    padding:7px 12px;border-radius:8px;font-size:12.5px;cursor:pointer;transition:.18s;
+    min-height:34px;font-family:inherit;
+  }
+  .tools button:hover{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.3);}
+  .tools button.primary{background:#22c55e;border-color:#22c55e;color:#052e16;font-weight:600;}
+  .tools button.primary:hover{background:#16a34a;border-color:#16a34a;color:#fff;}
+
+  #main{flex:1 1 auto;display:flex;min-height:0;min-width:0;}
+  /* SECTION: workspace */
+  #canvas-wrap{flex:1 1 58%;min-width:0;min-height:0;position:relative;background:#f8fafc;}
+  #blocklyDiv{position:absolute;inset:0;}
+  .hint{
+    position:absolute;left:12px;bottom:12px;z-index:5;pointer-events:none;
+    background:rgba(15,23,42,.72);color:#e2e8f0;font-size:11.5px;
+    padding:5px 10px;border-radius:20px;backdrop-filter:blur(4px);
+  }
+  /* SECTION: code panel */
+  #code-panel{
+    flex:0 0 42%;min-width:320px;display:flex;flex-direction:column;min-height:0;
+    background:#0f172a;border-left:1px solid #1e293b;
+  }
+  .code-head{
+    flex:0 0 auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+    padding:8px 12px;background:#111c31;border-bottom:1px solid #1e293b;
+  }
+  .dots{display:flex;gap:5px;margin-right:4px;}
+  .dots i{width:9px;height:9px;border-radius:50%;display:block;}
+  .dots i:nth-child(1){background:#ef4444;}
+  .dots i:nth-child(2){background:#f59e0b;}
+  .dots i:nth-child(3){background:#22c55e;}
+  .file-name{font-size:12.5px;color:#cbd5e1;font-family:Consolas,Monaco,monospace;}
+  .code-head .spacer{flex:1 1 auto;}
+  .code-head button{
+    background:#1e293b;color:#cbd5e1;border:1px solid #334155;border-radius:6px;
+    font-size:11.5px;padding:4px 9px;cursor:pointer;font-family:inherit;
+  }
+  .code-head button:hover{background:#273449;color:#fff;}
+  #code-output{
+    flex:1 1 auto;margin:0;padding:14px 16px;overflow:auto;min-height:0;
+    font-family:Consolas,Monaco,"Courier New",monospace;font-size:12.5px;line-height:1.62;
+    color:#d7e2f0;tab-size:4;
+  }
+  .code-foot{
+    flex:0 0 auto;padding:6px 12px;background:#0b1424;border-top:1px solid #1e293b;
+    font-size:11px;color:#7f8ea3;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;
+  }
+  /* SECTION: overlays */
+  #loading,#fatal{
+    position:fixed;inset:0;z-index:200;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:14px;text-align:center;
+    background:#0f172a;color:#e2e8f0;padding:24px;
+  }
+  #loading.hidden,#fatal.hidden{display:none;}
+  .cube{width:42px;height:42px;border-radius:10px;background:linear-gradient(135deg,#38bdf8,#6366f1);
+    animation:roll 1.15s ease-in-out infinite;box-shadow:0 8px 22px rgba(56,189,248,.35);}
+  @keyframes roll{0%{transform:rotate(0) scale(1);}50%{transform:rotate(180deg) scale(.78);}100%{transform:rotate(360deg) scale(1);}}
+  #loading p,#fatal p{margin:0;font-size:14px;color:#cbd5e1;}
+  #loading small,#fatal small{color:#7f8ea3;font-size:12px;max-width:440px;line-height:1.7;}
+  #fatal .badge{font-size:12px;color:#fca5a5;border:1px solid #7f1d1d;background:#450a0a;
+    padding:4px 10px;border-radius:20px;}
+  #fatal button{
+    margin-top:6px;background:#38bdf8;border:none;color:#082f49;font-weight:600;
+    padding:8px 18px;border-radius:8px;cursor:pointer;font-size:13px;font-family:inherit;
+  }
+  #fatal pre{
+    max-width:min(90vw,620px);max-height:34vh;overflow:auto;background:#020617;color:#94a3b8;
+    border:1px solid #1e293b;border-radius:8px;padding:10px;font-size:11px;text-align:left;width:100%;
+    white-space:pre-wrap;word-break:break-word;
+  }
+  /* SECTION: responsive */
+  @media (max-width:880px){
+    #main{flex-direction:column;}
+    #canvas-wrap{flex:1 1 52%;min-height:44vh;}
+    #code-panel{flex:1 1 48%;min-width:0;border-left:0;border-top:1px solid #1e293b;}
+    .brand p{display:none;}
+    .tools button{padding:6px 10px;font-size:12px;}
+    .hint{display:none;}
+  }
+</style>
+</head>
+<body>
+
+<!-- SECTION: header -->
+<div id="app">
+  <header>
+    <div class="brand">
+      <div class="logo">51</div>
+      <div>
+        <h1>51 单片机积木编程器</h1>
+        <p>Thrasos 积木拼搭 · 实时生成 Keil C51 代码</p>
+      </div>
+    </div>
+    <div class="spacer"></div>
+    <div class="tools">
+      <button id="btn-sample">载入示例</button>
+      <button id="btn-clear">清空画布</button>
+      <button id="btn-copy">复制代码</button>
+      <button id="btn-download" class="primary">下载 main.c</button>
+    </div>
+  </header>
+
+  <div id="main">
+    <!-- SECTION: canvas -->
+    <div id="canvas-wrap">
+      <div id="blocklyDiv"></div>
+      <div class="hint">从左侧积木盒拖出积木，拼到画布上</div>
+    </div>
+
+    <!-- SECTION: code -->
+    <div id="code-panel">
+      <div class="code-head">
+        <div class="dots"><i></i><i></i><i></i></div>
+        <span class="file-name">main.c</span>
+        <div class="spacer"></div>
+        <span id="stat" style="font-size:11px;color:#64748b;"></span>
+      </div>
+      <pre id="code-output">// 正在加载积木引擎…</pre>
+      <div class="code-foot">
+        <span>目标芯片：STC89C52 / AT89S52</span>
+        <span>晶振 11.0592MHz · Keil C51</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- SECTION: loading -->
+<div id="loading">
+  <div class="cube"></div>
+  <p>正在加载积木引擎（Thrasos 渲染器）…</p>
+  <small>首次打开需要联网加载 Blockly 核心库，已配置多个镜像自动切换；若长时间无响应请检查网络后重试。</small>
+</div>
+
+<!-- SECTION: fatal -->
+<div id="fatal" class="hidden">
+  <span class="badge">加载失败</span>
+  <p>积木引擎没能启动</p>
+  <small>可能是网络无法访问 CDN。请联网后点击重试，或把本文件放到有网络的电脑上打开。</small>
+  <pre id="fatal-msg"></pre>
+  <button id="btn-retry">重新加载</button>
+</div>
+
+<script>
+(function(){
+  'use strict';
+
+  /* SECTION: config */
+  var VERSION = '10.4.3';
+  var BASES = [
+    'https://unpkg.com/blockly@' + VERSION + '/',
+    'https://cdn.jsdelivr.net/npm/blockly@' + VERSION + '/',
+    'https://fastly.jsdelivr.net/npm/blockly@' + VERSION + '/'
+  ];
+  var MEDIA = BASES[0] + 'media/';
+  var SAVE_KEY = 'c51-blockly-workspace-v1';
+
+  var ws = null;
+  var els = {
+    loading: document.getElementById('loading'),
+    fatal: document.getElementById('fatal'),
+    fatalMsg: document.getElementById('fatal-msg'),
+    code: document.getElementById('code-output'),
+    stat: document.getElementById('stat')
+  };
+
+  var COLORS = {
+    event: '#2563eb',
+    ctrl:  '#16a34a',
+    logic: '#4f46e5',
+    math:  '#0d9488',
+    text:  '#db2777',
+    pin:   '#d97706',
+    uart:  '#7c3aed'
+  };
+
+  /* SECTION: state collected while generating */
+  var G = null;
+  function resetState(){
+    G = {
+      pins: [],            /* 使用到的引脚，按出现顺序 */
+      pinSet: Object.create(null),
+      needDelay: false,
+      needUartStr: false,
+      needUartNum: false,
+      needRand: false,
+      needStrlen: false,
+      timerUsed: false,
+      timerMs: 1,
+      setup: '',
+      loop: '',
+      stray: '',
+      isr: ''
+    };
+  }
+
+  /* SECTION: script loader with mirror fallback */
+  function loadScript(src, timeout){
+    return new Promise(function(resolve, reject){
+      var s = document.createElement('script');
+      var done = false;
+      var timer = setTimeout(function(){
+        if(done) return;
+        done = true;
+        s.onload = s.onerror = null;
+        if(s.parentNode) s.parentNode.removeChild(s);
+        reject(new Error('加载超时：' + src));
+      }, timeout || 15000);
+      s.src = src;
+      s.async = false;
+      s.onload = function(){
+        if(done) return;
+        done = true; clearTimeout(timer); resolve();
+      };
+      s.onerror = function(){
+        if(done) return;
+        done = true; clearTimeout(timer);
+        if(s.parentNode) s.parentNode.removeChild(s);
+        reject(new Error('加载失败：' + src));
+      };
+      document.head.appendChild(s);
+    });
+  }
+
+  function boot(){
+    var i = 0, errors = [];
+    function next(){
+      if(i >= BASES.length){
+        return fail(new Error(errors.join('\n')));
+      }
+      var base = BASES[i++];
+      loadScript(base + 'blockly_compressed.js')
+        .then(function(){ return loadScript(base + 'blocks_compressed.js'); })
+        .then(function(){ return loadScript(base + 'msg/zh-hans.js', 12000); })
+        .then(function(){
+          MEDIA = base + 'media/';
+          start(base);
+        })
+        .catch(function(err){
+          errors.push(err && err.message ? err.message : String(err));
+          next();
+        });
+    }
+    next();
+  }
+
+  function fail(err){
+    els.loading.classList.add('hidden');
+    els.fatal.classList.remove('hidden');
+    els.fatalMsg.textContent = (err && err.message) ? err.message : '未知错误';
+    els.code.textContent = '// 积木引擎加载失败\n// ' + (err && err.message ? err.message : '');
+  }
+
+  /* SECTION: block definitions */
+  function pinOptions(){
+    var list = [];
+    ['0','1','2','3'].forEach(function(port){
+      for(var i = 0; i < 8; i++){
+        list.push(['P' + port + '_' + i, 'P' + port + '_' + i]);
+      }
+    });
+    return list;
+  }
+
+  function defineBlocks(){
+    var B = Blockly.Blocks;
+
+    /* 事件 */
+    B['event_setup'] = {
+      init: function(){
+        this.appendDummyInput().appendField('⚙ 上电初始化（只执行一次）');
+        this.appendStatementInput('DO');
+        this.setColour(COLORS.event);
+        this.setTooltip('里面的积木会生成到 main 函数开头，上电后仅执行一次');
+        this.setPreviousStatement(false);
+        this.setNextStatement(true);
+      }
+    };
+    B['event_loop'] = {
+      init: function(){
+        this.appendDummyInput().appendField('🔁 主循环（一直重复执行）');
+        this.appendStatementInput('DO');
+        this.setColour(COLORS.event);
+        this.setTooltip('里面的积木会生成到 while(1) 循环体内');
+        this.setPreviousStatement(false);
+        this.setNextStatement(true);
+      }
+    };
+    B['event_timer0'] = {
+      init: function(){
+        this.appendDummyInput()
+          .appendField('⏱ 定时器0中断')
+          .appendField(new Blockly.FieldDropdown([
+            ['每 1 ms', '1'], ['每 2 ms', '2'], ['每 5 ms', '5'],
+            ['每 10 ms', '10'], ['每 50 ms', '50']
+          ]), 'MS')
+          .appendField('触发');
+        this.appendStatementInput('DO');
+        this.setColour(COLORS.event);
+        this.setTooltip('生成定时器0的中断服务函数，并在上电时自动初始化');
+        this.setPreviousStatement(false);
+        this.setNextStatement(true);
+      }
+    };
+
+    /* 控制 */
+    B['delay_ms'] = {
+      init: function(){
+        this.appendValueInput('MS').setCheck('Number').appendField('⏳ 延时');
+        this.appendDummyInput().appendField('毫秒');
+        this.setInputsInline(true);
+        this.setPreviousStatement(true);
+        this.setNextStatement(true);
+        this.setColour(COLORS.ctrl);
+        this.setTooltip('忙等待延时，约等于指定毫秒数');
+      }
+    };
+
+    /* 引脚 */
+    var pins = pinOptions();
+    B['pin_mode'] = {
+      init: function(){
+        this.appendDummyInput()
+          .appendField('📌 引脚')
+          .appendField(new Blockly.FieldDropdown(pins), 'PIN')
+          .appendField('设为')
+          .appendField(new Blockly.FieldDropdown([['输出', 'OUT'], ['输入', 'IN']]), 'MODE');
+        this.setPreviousStatement(true);
+        this.setNextStatement(true);
+        this.setColour(COLORS.pin);
+        this.setTooltip('51 单片机端口输出前需写 0，作为输入前需先写 1');
+      }
+    };
+    B['pin_write'] = {
+      init: function(){
+        this.appendDummyInput()
+          .appendField('📌 引脚')
+          .appendField(new Blockly.FieldDropdown(pins), 'PIN')
+          .appendField('输出')
+          .appendField(new Blockly.FieldDropdown([['高电平 1', '1'], ['低电平 0', '0']]), 'STATE');
+        this.setPreviousStatement(true);
+        this.setNextStatement(true);
+        this.setColour(COLORS.pin);
+      }
+    };
+    B['pin_toggle'] = {
+      init: function(){
+        this.appendDummyInput()
+          .appendField('🔃 翻转引脚')
+          .appendField(new Blockly.FieldDropdown(pins), 'PIN');
+        this.setPreviousStatement(true);
+        this.setNextStatement(true);
+        this.setColour(COLORS.pin);
+      }
+    };
+    B['pin_read'] = {
+      init: function(){
+        this.appendDummyInput()
+          .appendField('📖 读取引脚')
+          .appendField(new Blockly.FieldDropdown(pins), 'PIN')
+          .appendField('是否为高电平');
+        this.setOutput(true, 'Boolean');
+        this.setColour(COLORS.pin);
+      }
+    };
+    B['pin_blink'] = {
+      init: function(){
+        this.appendDummyInput()
+          .appendField('✨ 引脚')
+          .appendField(new Blockly.FieldDropdown(pins), 'PIN')
+          .appendField('闪烁');
+        this.appendValueInput('TIMES').setCheck('Number');
+        this.appendDummyInput().appendField('次，间隔');
+        this.appendValueInput('INTERVAL').setCheck('Number');
+        this.appendDummyInput().appendField('毫秒');
+        this.setInputsInline(true);
+        this.setPreviousStatement(true);
+        this.setNextStatement(true);
+        this.setColour(COLORS.pin);
+      }
+    };
+
+    /* 串口 */
+    B['uart_init'] = {
+      init: function(){
+        this.appendDummyInput()
+          .appendField('🔌 串口初始化，波特率')
+          .appendField(new Blockly.FieldDropdown([
+            ['9600', '9600'], ['4800', '4800'], ['2400', '2400'],
+            ['19200', '19200'], ['115200', '115200']
+          ]), 'BAUD');
+        this.setPreviousStatement(true);
+        this.setNextStatement(true);
+        this.setColour(COLORS.uart);
+        this.setTooltip('按 11.0592MHz 晶振计算定时器1的重装值');
+      }
+    };
+    B['uart_send_text'] = {
+      init: function(){
+        this.appendValueInput('TEXT').setCheck('String').appendField('📤 串口发送文本');
+        this.setPreviousStatement(true);
+        this.setNextStatement(true);
+        this.setColour(COLORS.uart);
+      }
+    };
+    B['uart_send_number'] = {
+      init: function(){
+        this.appendValueInput('VALUE').setCheck('Number').appendField('📤 串口发送数字');
+        this.setPreviousStatement(true);
+        this.setNextStatement(true);
+        this.setColour(COLORS.uart);
+      }
+    };
+    B['uart_available'] = {
+      init: function(){
+        this.appendDummyInput().appendField('📥 串口收到数据');
+        this.setOutput(true, 'Boolean');
+        this.setColour(COLORS.uart);
+        this.setTooltip('判断接收标志 RI 是否置位');
+      }
+    };
+  }
+
+  /* SECTION: toolbox */
+  function toolboxXml(){
+    var pins = pinOptions().slice(0, 8); /* P0_0 ~ P0_7 作为阴影输入示例 */
+    return '' +
+      '<xml xmlns="https://developers.google.com/blockly/xml">' +
+        '<category name="事件" colour="' + COLORS.event + '">' +
+          '<block type="event_setup"></block>' +
+          '<block type="event_loop"></block>' +
+          '<block type="event_timer0"></block>' +
+        '</category>' +
+        '<category name="控制" colour="' + COLORS.ctrl + '">' +
+          '<block type="controls_if"></block>' +
+          '<block type="controls_repeat_ext">' +
+            '<value name="TIMES"><shadow type="math_number"><field name="NUM">10</field></shadow></value>' +
+          '</block>' +
+          '<block type="controls_whileUntil"></block>' +
+          '<block type="delay_ms">' +
+            '<value name="MS"><shadow type="math_number"><field name="NUM">500</field></shadow></value>' +
+          '</block>' +
+        '</category>' +
+        '<category name="逻辑" colour="' + COLORS.logic + '">' +
+          '<block type="logic_compare"></block>' +
+          '<block type="logic_operation"></block>' +
+          '<block type="logic_negate"></block>' +
+          '<block type="logic_boolean"></block>' +
+        '</category>' +
+        '<category name="数学" colour="' + COLORS.math + '">' +
+          '<block type="math_number"><field name="NUM">1</field></block>' +
+          '<block type="math_arithmetic"></block>' +
+          '<block type="math_modulo"></block>' +
+          '<block type="math_random_int">' +
+            '<value name="FROM"><shadow type="math_number"><field name="NUM">1</field></shadow></value>' +
+            '<value name="TO"><shadow type="math_number"><field name="NUM">100</field></shadow></value>' +
+          '</block>' +
+        '</category>' +
+        '<category name="文本" colour="' + COLORS.text + '">' +
+          '<block type="text"><field name="TEXT">Hello 51</field></block>' +
+          '<block type="text_length"></block>' +
+        '</category>' +
+        '<category name="引脚" colour="' + COLORS.pin + '">' +
+          '<block type="pin_mode"></block>' +
+          '<block type="pin_write"></block>' +
+          '<block type="pin_read"></block>' +
+          '<block type="pin_toggle"></block>' +
+          '<block type="pin_blink">' +
+            '<value name="TIMES"><shadow type="math_number"><field name="NUM">5</field></shadow></value>' +
+            '<value name="INTERVAL"><shadow type="math_number"><field name="NUM">200</field></shadow></value>' +
+          '</block>' +
+        '</category>' +
+        '<category name="串口" colour="' + COLORS.uart + '">' +
+          '<block type="uart_init"></block>' +
+          '<block type="uart_send_text">' +
+            '<value name="TEXT"><shadow type="text"><field name="TEXT">Hello 51</field></shadow></value>' +
+          '</block>' +
+          '<block type="uart_send_number">' +
+            '<value name="VALUE"><shadow type="math_number"><field name="NUM">123</field></shadow></value>' +
+          '</block>' +
+          '<block type="uart_available"></block>' +
+        '</category>' +
+      '</xml>';
+  }
+
+  /* SECTION: code helpers */
+  function cstr(s){
+    return '"' + String(s)
+      .replace(/\\/g, '\\\\')
+      .replace(/"/g, '\\"')
+      .replace(/\r?\n/g, '\\n') + '"';
+  }
+  function num(v){
+    var n = parseFloat(v);
+    return isFinite(n) ? String(n) : '0';
+  }
+  function hex2(n){
+    return ('0' + (n & 0xFF).toString(16).toUpperCase()).slice(-2);
+  }
+  function pad(level){
+    var s = '';
+    for(var i = 0; i < level; i++) s += '    ';
+    return s;
+  }
+  function comment(text, level){
+    return pad(level) + '/* ' + text + ' */\n';
+  }
+
+  function usePin(name){
+    if(!G.pinSet[name]){
+      G.pinSet[name] = true;
+      G.pins.push(name);
+    }
+    return name;
+  }
+
+  /* SECTION: expression generator */
+  function value(block){
+    if(!block) return '0';
+    var t = block.type;
+    var a, b;
+    switch(t){
+      case 'math_number':
+        return num(block.getFieldValue('NUM'));
+      case 'math_arithmetic':
+        a = value(block.getInputTargetBlock('A'));
+        b = value(block.getInputTargetBlock('B'));
+        switch(block.getFieldValue('OP')){
+          case 'ADD': return '(' + a + ' + ' + b + ')';
+          case 'MINUS': return '(' + a + ' - ' + b + ')';
+          case 'MULTIPLY': return '(' + a + ' * ' + b + ')';
+          case 'DIVIDE': return '(' + a + ' / ' + b + ')';
+          case 'POWER': return 'ipow(' + a + ', ' + b + ')';
+          default: return '(' + a + ' + ' + b + ')';
+        }
+      case 'math_modulo':
+        a = value(block.getInputTargetBlock('DIVIDEND'));
+        b = value(block.getInputTargetBlock('DIVISOR'));
+        return '(' + a + ' % ' + b + ')';
+      case 'math_random_int':
+        a = value(block.getInputTargetBlock('FROM'));
+        b = value(block.getInputTargetBlock('TO'));
+        G.needRand = true;
+        return 'rand_int(' + a + ', ' + b + ')';
+      case 'logic_compare':
+        a = value(block.getInputTargetBlock('A'));
+        b = value(block.getInputTargetBlock('B'));
+        var m = {EQ:'==', NEQ:'!=', LT:'<', LTE:'<=', GT:'>', GTE:'>='};
+        return '(' + a + ' ' + (m[block.getFieldValue('OP')] || '==') + ' ' + b + ')';
+      case 'logic_operation':
+        a = value(block.getInputTargetBlock('A'));
+        b = value(block.getInputTargetBlock('B'));
+        return '(' + a + ' ' + (block.getFieldValue('OP') === 'AND' ? '&&' : '||') + ' ' + b + ')';
+      case 'logic_negate':
+        return '(!' + value(block.getInputTargetBlock('BOOL')) + ')';
+      case 'logic_boolean':
+        return block.getFieldValue('BOOL') === 'TRUE' ? '1' : '0';
+      case 'text':
+        return cstr(block.getFieldValue('TEXT'));
+      case 'text_length':
+        G.needStrlen = true;
+        return 'strlen((char *)' + value(block.getInputTargetBlock('VALUE')) + ')';
+      case 'pin_read':
+        return '(' + usePin(block.getFieldValue('PIN')) + ' == 1)';
+      case 'uart_available':
+        return '(RI == 1)';
+      default:
+        return '0';
+    }
+  }
+
+  /* SECTION: statement generator */
+  function statements(first, level){
+    var out = '';
+    var b = first;
+    var guard = 0;
+    while(b && guard++ < 1000){
+      out += statement(b, level);
+      b = b.getNextBlock();
+    }
+    return out;
+  }
+
+  function statement(block, level){
+    var t = block.type;
+    var p = pad(level);
+    var body, cond, times, pin, ms;
+
+    switch(t){
+      case 'event_setup':
+        G.setup += statements(block.getInputTargetBlock('DO'), 1);
+        return '';
+      case 'event_loop':
+        G.loop += statements(block.getInputTargetBlock('DO'), 2);
+        return '';
+      case 'event_timer0':
+        ms = num(block.getFieldValue('MS'));
+        G.timerUsed = true;
+        G.timerMs = ms;
+        var count = Math.round(ms * 921.6);
+        var reload = (65536 - count) & 0xFFFF;
+        body = statements(block.getInputTargetBlock('DO'), 1);
+        G.isr +=
+          '/* 定时器0中断：约每 ' + ms + ' ms 触发一次 */\n' +
+          'void timer0_isr(void) interrupt 1\n{\n' +
+          '    TH0 = 0x' + hex2(reload >> 8) + ';\n' +
+          '    TL0 = 0x' + hex2(reload) + ';\n' +
+          (body || '    /* 在这里放中断要处理的积木 */\n') +
+          '}\n\n';
+        return '';
+      case 'pin_mode':
+        pin = usePin(block.getFieldValue('PIN'));
+        if(block.getFieldValue('MODE') === 'OUT'){
+          return p + pin + ' = 0;  /* ' + pin + ' 配置为输出 */\n';
+        }
+        return p + pin + ' = 1;  /* ' + pin + ' 配置为输入（51 端口先写 1） */\n';
+      case 'pin_write':
+        pin = usePin(block.getFieldValue('PIN'));
+        return p + pin + ' = ' + block.getFieldValue('STATE') + ';\n';
+      case 'pin_toggle':
+        pin = usePin(block.getFieldValue('PIN'));
+        return p + pin + ' = !' + pin + ';\n';
+      case 'pin_blink':
+        pin = usePin(block.getFieldValue('PIN'));
+        times = value(block.getInputTargetBlock('TIMES'));
+        var interval = value(block.getInputTargetBlock('INTERVAL'));
+        G.needDelay = true;
+        return p + '{\n' +
+          p + '    u16 _k;\n' +
+          p + '    for (_k = 0; _k < (u16)(' + times + '); _k++)\n' +
+          p + '    {\n' +
+          p + '        ' + pin + ' = 0;\n' +
+          p + '        delay_ms(' + interval + ');\n' +
+          p + '        ' + pin + ' = 1;\n' +
+          p + '        delay_ms(' + interval + ');\n' +
+          p + '    }\n' +
+          p + '}\n';
+      case 'delay_ms':
+        G.needDelay = true;
+        return p + 'delay_ms(' + value(block.getInputTargetBlock('MS')) + ');\n';
+      case 'uart_init':
+        var baud = block.getFieldValue('BAUD');
+        var table = {
+          '2400':  {th: 0xF4, smod: false},
+          '4800':  {th: 0xFA, smod: false},
+          '9600':  {th: 0xFD, smod: false},
+          '19200': {th: 0xFD, smod: true},
+          '115200':{th: 0xFF, smod: true}
+        };
+        var cfg = table[baud] || table['9600'];
+        return p + 'SCON = 0x50;                      /* 串口方式1，允许接收 */\n' +
+          p + 'TMOD = (TMOD & 0x0F) | 0x20;      /* 定时器1，方式2 */\n' +
+          p + 'TH1 = 0x' + hex2(cfg.th) + ';  TL1 = 0x' + hex2(cfg.th) + ';        /* ' + baud + 'bps @ 11.0592MHz */\n' +
+          (cfg.smod ? p + 'PCON |= 0x80;                     /* SMOD = 1 */\n' : '') +
+          p + 'TR1 = 1;                          /* 启动定时器1 */\n';
+      case 'uart_send_text':
+        G.needUartStr = true;
+        return p + 'uart_send_string((u8 *)' + value(block.getInputTargetBlock('TEXT')) + ');\n';
+      case 'uart_send_number':
+        G.needUartNum = true;
+        return p + 'uart_send_number((u16)(' + value(block.getInputTargetBlock('VALUE')) + '));\n';
+      case 'controls_if':
+        var out = '';
+        var n = 0;
+        do {
+          cond = value(block.getInputTargetBlock('IF' + n));
+          body = statements(block.getInputTargetBlock('DO' + n), level + 1);
+          out += p + (n === 0 ? 'if (' : 'else if (') + cond + ')\n' + p + '{\n' + body + p + '}\n';
+          n++;
+        } while(block.getInput('IF' + n));
+        if(block.getInput('ELSE')){
+          body = statements(block.getInputTargetBlock('ELSE'), level + 1);
+          out += p + 'else\n' + p + '{\n' + body + p + '}\n';
+        }
+        return out;
+      case 'controls_repeat_ext':
+        times = value(block.getInputTargetBlock('TIMES'));
+        body = statements(block.getInputTargetBlock('DO'), level + 2);
+        return p + '{\n' +
+          p + '    u16 _n = (u16)(' + times + ');\n' +
+          p + '    while (_n--)\n' +
+          p + '    {\n' + body + p + '    }\n' +
+          p + '}\n';
+      case 'controls_whileUntil':
+        cond = value(block.getInputTargetBlock('BOOL'));
+        if(block.getFieldValue('MODE') === 'UNTIL') cond = '!(' + cond + ')';
+        body = statements(block.getInputTargetBlock('DO'), level + 1);
+        return p + 'while (' + cond + ')\n' + p + '{\n' + body + p + '}\n';
+      default:
+        return p + '/* 暂不支持的积木：' + t + ' */\n';
+    }
+  }
+
+  /* SECTION: C program assembly */
+  function helpers(){
+    var s = '';
+    if(G.needDelay){
+      s += '/* 约 1ms 延时（11.0592MHz 晶振，12T 模式） */\n' +
+        'void delay_ms(u16 ms)\n{\n' +
+        '    u16 i, j;\n' +
+        '    for (i = ms; i > 0; i--)\n' +
+        '        for (j = 110; j > 0; j--);\n' +
+        '}\n\n';
+    }
+    if(G.needUartStr){
+      s += '/* 串口发送字符串 */\n' +
+        'void uart_send_string(u8 *s)\n{\n' +
+        '    while (*s)\n    {\n' +
+        '        SBUF = *s++;\n' +
+        '        while (!TI);\n' +
+        '        TI = 0;\n' +
+        '    }\n' +
+        '}\n\n';
+    }
+    if(G.needUartNum){
+      s += '/* 串口发送十进制数字 */\n' +
+        'void uart_send_number(u16 n)\n{\n' +
+        '    u8 buf[6];\n' +
+        '    u8 i = 0;\n' +
+        '    if (n == 0)\n    {\n' +
+        '        SBUF = \'0\';\n' +
+        '        while (!TI);\n' +
+        '        TI = 0;\n' +
+        '        return;\n' +
+        '    }\n' +
+        '    while (n)\n    {\n' +
+        '        buf[i++] = (u8)(\'0\' + n % 10);\n' +
+        '        n /= 10;\n' +
+        '    }\n' +
+        '    while (i)\n    {\n' +
+        '        SBUF = buf[--i];\n' +
+        '        while (!TI);\n' +
+        '        TI = 0;\n' +
+        '    }\n' +
+        '}\n\n';
+    }
+    if(G.needRand){
+      s += '/* 简单伪随机数（线性同余） */\n' +
+        'u16 rand_int(u16 min, u16 max)\n{\n' +
+        '    static u16 seed = 1;\n' +
+        '    seed = (u16)(seed * 2053 + 13849);\n' +
+        '    if (max <= min) return min;\n' +
+        '    return (u16)(min + seed % (max - min + 1));\n' +
+        '}\n\n';
+    }
+    if(G.timerUsed){
+      var count = Math.round(G.timerMs * 921.6);
+      var reload = (65536 - count) & 0xFFFF;
+      s += '/* 定时器0初始化：约每 ' + G.timerMs + ' ms 中断一次 */\n' +
+        'void timer0_init(void)\n{\n' +
+        '    TMOD = (TMOD & 0xF0) | 0x01;\n' +
+        '    TH0 = 0x' + hex2(reload >> 8) + ';\n' +
+        '    TL0 = 0x' + hex2(reload) + ';\n' +
+        '    ET0 = 1;\n' +
+        '    EA = 1;\n' +
+        '    TR0 = 1;\n' +
+        '}\n\n';
+    }
+    return s;
+  }
+
+  function buildProgram(){
+    var s = '';
+    s += '#include <reg52.h>\n';
+    if(G.needStrlen) s += '#include <string.h>\n';
+    s += '\n';
+    s += '/* ==========================================================\n';
+    s += ' * 51 单片机积木程序（自动生成）\n';
+    s += ' * 目标芯片：STC89C52 / AT89S52    晶振：11.0592MHz\n';
+    s += ' * 编译环境：Keil C51\n';
+    s += ' * ========================================================== */\n\n';
+    s += 'typedef unsigned char u8;\ntypedef unsigned int  u16;\n\n';
+
+    if(G.pins.length){
+      s += '/* 引脚定义 */\n';
+      G.pins.forEach(function(name){
+        var m = /^P(\d)_(\d)$/.exec(name);
+        if(m) s += 'sbit ' + name + ' = P' + m[1] + '^' + m[2] + ';\n';
+      });
+      s += '\n';
+    }
+
+    s += helpers();
+
+    s += 'void main(void)\n{\n';
+    s += '    /* ===== 上电初始化 ===== */\n';
+    s += G.setup || '    /* 可拖入「上电初始化」积木 */\n';
+    if(G.timerUsed) s += '    timer0_init();\n';
+    if(G.stray) s += G.stray;
+    s += '\n    /* ===== 主循环 ===== */\n';
+    s += '    while (1)\n    {\n';
+    s += G.loop || '        /* 可拖入「主循环」积木 */\n';
+    s += '    }\n}\n';
+    if(G.isr) s += '\n' + G.isr;
+    return s;
+  }
+
+  /* SECTION: generate */
+  var genTimer = null;
+  function scheduleGenerate(){
+    if(genTimer) return;
+    genTimer = setTimeout(function(){
+      genTimer = null;
+      generate();
+    }, 60);
+  }
+
+  function generate(){
+    if(!ws) return;
+    try{
+      resetState();
+      var tops = ws.getTopBlocks(true);
+      for(var i = 0; i < tops.length; i++){
+        statement(tops[i], 1);
+      }
+      var code = buildProgram();
+      els.code.textContent = code;
+      var lines = code.split('\n').length;
+      var blocks = ws.getAllBlocks(false).length;
+      els.stat.textContent = blocks + ' 个积木 · ' + lines + ' 行代码';
+    }catch(e){
+      els.code.textContent = '// 生成代码时出现异常：\n// ' + (e && e.message ? e.message : e);
+      els.stat.textContent = '生成异常';
+    }
+  }
+
+  /* SECTION: persistence */
+  var saveTimer = null;
+  function scheduleSave(){
+    if(saveTimer) return;
+    saveTimer = setTimeout(function(){
+      saveTimer = null;
+      try{
+        var dom = Blockly.Xml.workspaceToDom(ws);
+        localStorage.setItem(SAVE_KEY, Blockly.Xml.domToText(dom));
+      }catch(e){ /* 隐私模式下忽略 */ }
+    }, 700);
+  }
+
+  /* SECTION: sample workspace */
+  var SAMPLE = '' +
+    '<xml xmlns="https://developers.google.com/blockly/xml">' +
+      '<block type="event_setup" x="24" y="24">' +
+        '<statement name="DO">' +
+          '<block type="pin_mode">' +
+            '<field name="PIN">P1_0</field><field name="MODE">OUT</field>' +
+            '<next>' +
+              '<block type="uart_init">' +
+                '<field name="BAUD">9600</field>' +
+                '<next>' +
+                  '<block type="uart_send_text">' +
+                    '<value name="TEXT"><block type="text"><field name="TEXT">Hello 51!</field></block></value>' +
+                  '</block>' +
+                '</next>' +
+              '</block>' +
+            '</next>' +
+          '</block>' +
+        '</statement>' +
+      '</block>' +
+      '<block type="event_loop" x="24" y="280">' +
+        '<statement name="DO">' +
+          '<block type="pin_toggle">' +
+            '<field name="PIN">P1_0</field>' +
+            '<next>' +
+              '<block type="delay_ms">' +
+                '<value name="MS"><block type="math_number"><field name="NUM">500</field></block></value>' +
+              '</block>' +
+            '</next>' +
+          '</block>' +
+        '</statement>' +
+      '</block>' +
+    '</xml>';
+
+  function loadXml(text){
+    var dom = Blockly.utils.xml.textToDom(text);
+    Blockly.Xml.domToWorkspace(dom, ws);
+  }
+
+  function loadSample(){
+    var ok = true;
+    try{ ws.clear(); }catch(e){}
+    try{ loadXml(SAMPLE); }catch(e){
+      ok = false;
+      els.code.textContent = '// 示例载入失败：' + e.message;
+    }
+    generate();
+    if(ok) try{ localStorage.setItem(SAVE_KEY, SAMPLE.replace(/^[\s\S]*?<xml/, '<xml')); }catch(e){}
+  }
+
+  /* SECTION: boot app */
+  function start(){
+    defineBlocks();
+
+    ws = Blockly.inject('blocklyDiv', {
+      toolbox: toolboxXml(),
+      renderer: 'thrasos',
+      media: MEDIA,
+      sounds: false,
+      trashcan: true,
+      grid: {spacing: 24, length: 3, colour: '#dbe4ef', snap: true},
+      zoom: {controls: true, wheel: true, startScale: 0.85, minScale: 0.4, maxScale: 1.8, scaleSpeed: 1.1},
+      move: {scrollbars: true, drag: true, wheel: true}
+    });
+
+    /* 恢复上次编辑内容，没有则载入示例 */
+    var restored = false;
+    try{
+      var saved = localStorage.getItem(SAVE_KEY);
+      if(saved && saved.indexOf('<xml') !== -1){
+        loadXml(saved);
+        restored = true;
+      }
+    }catch(e){}
+    if(!restored) loadSample();
+    else generate();
+
+    ws.addChangeListener(function(ev){
+      if(!ev || ev.isUiEvent) return;
+      scheduleGenerate();
+      scheduleSave();
+    });
+
+    els.loading.classList.add('hidden');
+    generate();
+
+    var resizeTimer = null;
+    window.addEventListener('resize', function(){
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(function(){
+        try{ Blockly.svgResize(ws); }catch(e){}
+      }, 120);
+    });
+  }
+
+  /* SECTION: actions */
+  document.getElementById('btn-sample').addEventListener('click', function(){
+    if(confirm('载入示例会替换当前画布内容，确定继续吗？')) loadSample();
+  });
+  document.getElementById('btn-clear').addEventListener('click', function(){
+    if(!confirm('确定清空画布上的所有积木吗？')) return;
+    try{ ws.clear(); }catch(e){}
+    generate();
+    try{ localStorage.removeItem(SAVE_KEY); }catch(e){}
+  });
+  document.getElementById('btn-copy').addEventListener('click', function(){
+    var text = els.code.textContent;
+    var btn = this;
+    function done(){
+      btn.textContent = '已复制';
+      setTimeout(function(){ btn.textContent = '复制代码'; }, 1400);
+    }
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(text).then(done, fallback);
+    }else{
+      fallback();
+    }
+    function fallback(){
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try{ document.execCommand('copy'); done(); }catch(e){ btn.textContent = '复制失败'; }
+      document.body.removeChild(ta);
+    }
+  });
+  document.getElementById('btn-download').addEventListener('click', function(){
+    var blob = new Blob([els.code.textContent], {type: 'text/plain;charset=utf-8'});
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'main.c';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function(){
+      URL.revokeObjectURL(a.href);
+      document.body.removeChild(a);
+    }, 800);
+  });
+  document.getElementById('btn-retry').addEventListener('click', function(){
+    location.reload();
+  });
+
+  /* SECTION: go */
+  boot();
+})();
+</script>
+</body>
+</html>

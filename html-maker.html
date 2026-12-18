@@ -1,0 +1,965 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>积木编程器 · Zelos 渲染引擎</title>
+<style>
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif; }
+    #app { display: flex; height: 100vh; overflow: hidden; background: #f4f6f9; }
+    #blocklyDiv { flex: 1; min-width: 0; position: relative; }
+    #right-panel { width: 44%; flex: 0 0 44%; display: flex; flex-direction: column; border-left: 1px solid #dfe3e8; background: #fff; min-width: 360px; }
+    #preview-wrap { flex: 1; display: flex; flex-direction: column; min-height: 0; border-bottom: 2px solid #dfe3e8; }
+    .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; background: #f7f9fb; border-bottom: 1px solid #e6ebf1; font-size: 12.5px; color: #5b6673; }
+    .panel-head .ttl { font-weight: 600; color: #37414d; }
+    .panel-head button { border: 1px solid #d6dde5; background: #fff; color: #4a5563; border-radius: 5px; padding: 4px 9px; font-size: 12px; cursor: pointer; }
+    .panel-head button:hover { background: #eef3f8; border-color: #b9c6d4; }
+    #preview-area { flex: 1; width: 100%; border: 0; background: #fff; }
+    #code-area { height: 44%; display: flex; flex-direction: column; position: relative; background: #1e1e1e; min-height: 0; }
+    #code-area .panel-head { background: #252526; border-bottom: 1px solid #333; color: #9aa4b0; }
+    #code-area .panel-head .ttl { color: #d7dde5; }
+    #copy-btn { position: absolute; top: 6px; right: 10px; z-index: 5; background: #4285f4; color: #fff; border: none; border-radius: 5px; padding: 5px 12px; font-size: 12.5px; cursor: pointer; }
+    #copy-btn:hover { background: #2f6fe0; }
+    #code-output { flex: 1; width: 100%; background: transparent; color: #d4d4d4; border: none; padding: 12px; font-family: Consolas, Monaco, "Courier New", monospace; font-size: 12px; line-height: 1.65; resize: none; outline: none; white-space: pre; overflow: auto; }
+    #loading { position: fixed; inset: 0; background: #f4f6f9; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 12px; z-index: 99; }
+    #loading .dot { width: 34px; height: 34px; border-radius: 8px; background: #4285f4; animation: spin 1.1s ease-in-out infinite; }
+    @keyframes spin { 0% { transform: rotate(0) scale(1); } 50% { transform: rotate(180deg) scale(.78); } 100% { transform: rotate(360deg) scale(1); } }
+    #loading p { color: #6b7785; font-size: 13px; margin: 0; }
+    #loading small { color: #98a2ae; font-size: 12px; max-width: 420px; text-align: center; line-height: 1.7; }
+</style>
+</head>
+<body>
+
+<div id="app">
+    <div id="blocklyDiv"></div>
+
+    <div id="right-panel">
+        <div id="preview-wrap">
+            <div class="panel-head">
+                <span class="ttl">实时预览 <span id="stat" style="font-weight:400;color:#8a95a3"></span></span>
+                <span>
+                    <button id="btn-demo">载入示例</button>
+                    <button id="btn-mqtt">MQTT 示例</button>
+                    <button id="btn-clear">清空</button>
+                </span>
+            </div>
+            <iframe id="preview-area" title="预览"></iframe>
+        </div>
+
+        <div id="code-area">
+            <div class="panel-head"><span class="ttl">生成的 HTML（内联 JS）</span></div>
+            <button id="copy-btn">复制代码</button>
+            <textarea id="code-output" readonly spellcheck="false"></textarea>
+        </div>
+    </div>
+</div>
+
+<div id="loading">
+    <div class="dot"></div>
+    <p>正在加载 Blockly 渲染引擎（Zelos）…</p>
+    <small>首次打开需要联网加载 Blockly 核心库；若长时间无响应，请检查网络后刷新页面。</small>
+</div>
+
+<script>
+/* ============================================================
+   一、积木定义表（唯一数据源：积木盒与代码生成共用）
+   ============================================================ */
+function IN(n, v)  { return { type: 'field_input', name: n, text: v }; }
+function NUMF(n, v){ return { type: 'field_number', name: n, value: v }; }
+function DD(n, o)  { return { type: 'field_dropdown', name: n, options: o }; }
+function V(n)      { return { type: 'input_value', name: n }; }
+function COL(n, v) { return { type: 'field_colour', name: n, colour: v }; }
+
+var CATS = [
+    { k: 'event',    n: '事件',        c: '#8b5cf6' },
+    { k: 'variable', n: '变量',        c: '#f59e0b' },
+    { k: 'loop',     n: '循环',        c: '#d9a600' },
+    { k: 'logic',    n: '条件逻辑',    c: '#22c55e' },
+    { k: 'math',     n: '数学',        c: '#06b6d4' },
+    { k: 'text',     n: '文本',        c: '#14b8a6' },
+    { k: 'html',     n: 'HTML 组件',   c: '#4285f4' },
+    { k: 'style',    n: '样式与内容',  c: '#6366f1' },
+    { k: 'dom',      n: '元素操作',    c: '#a855f7' },
+    { k: 'list',     n: '列表',        c: '#ec4899' },
+    { k: 'store',    n: '时间与存储',  c: '#64748b' },
+    { k: 'page',     n: '媒体与页面',  c: '#f97316' },
+    { k: 'mqtt',     n: 'MQTT 物联网', c: '#0284c7' }
+];
+
+/*__BLOCKS_START__*/
+var BLOCKS = [
+{ t:'ev_load',     c:'event', msg:'当页面加载完成时', shape:'top', body:['DO'] },
+{ t:'ev_click',    c:'event', msg:'当元素 id() %1 被点击时', args:[IN('ID','btn')], shape:'top', body:['DO'] },
+{ t:'ev_change',   c:'event', msg:'当输入框 %1 的内容改变时', args:[IN('ID','myInput')], shape:'top', body:['DO'] },
+{ t:'ev_mouseover',c:'event', msg:'当鼠标移入元素 %1 时', args:[IN('ID','box')], shape:'top', body:['DO'] },
+{ t:'ev_key',      c:'event', msg:'当按下键盘按键 %1 时', args:[DD('KEY',[['回车 Enter','Enter'],['空格 Space',' '],['字母 A','a'],['方向键 ↑','ArrowUp'],['Esc','Escape']])], shape:'top', body:['DO'] },
+{ t:'ev_submit',   c:'event', msg:'当表单 %1 提交时', args:[IN('ID','myForm')], shape:'top', body:['DO'] },
+
+{ t:'var_declare', c:'variable', msg:'定义变量 %1 为 %2', args:[IN('NAME','分数'), V('VALUE')], shape:'stmt' },
+{ t:'var_set',     c:'variable', msg:'设置变量 %1 为 %2', args:[IN('NAME','分数'), V('VALUE')], shape:'stmt' },
+{ t:'var_change',  c:'variable', msg:'变量 %1 增加 %2', args:[IN('NAME','分数'), V('VALUE')], shape:'stmt' },
+{ t:'var_show',    c:'variable', msg:'显示变量 %1 的值', args:[IN('NAME','分数')], shape:'stmt' },
+{ t:'var_prompt',  c:'variable', msg:'让用户输入，存入变量 %1 ，提示语 %2', args:[IN('NAME','名字'), IN('TIP','请输入内容')], shape:'stmt' },
+{ t:'var_type',    c:'variable', msg:'变量 %1 的类型', args:[IN('NAME','分数')], shape:'value' },
+
+{ t:'loop_repeat',   c:'loop', msg:'重复 %1 次', args:[V('TIMES')], shape:'stmt', body:['DO'] },
+{ t:'loop_while',    c:'loop', msg:'当 %1 成立时重复', args:[V('COND')], shape:'stmt', body:['DO'] },
+{ t:'loop_until',    c:'loop', msg:'重复直到 %1 成立', args:[V('COND')], shape:'stmt', body:['DO'] },
+{ t:'loop_foreach',  c:'loop', msg:'遍历列表 %1 的每一项，每项叫 %2', args:[IN('LIST','列表1'), IN('ITEM','项')], shape:'stmt', body:['DO'] },
+{ t:'loop_interval', c:'loop', msg:'每隔 %1 毫秒执行', args:[V('MS')], shape:'stmt', body:['DO'] },
+{ t:'loop_wait',     c:'loop', msg:'等待 %1 毫秒', args:[V('MS')], shape:'stmt' },
+{ t:'loop_break',    c:'loop', msg:'跳出循环', args:[], shape:'stmt' },
+{ t:'loop_continue', c:'loop', msg:'跳过本次循环', args:[], shape:'stmt' },
+
+{ t:'logic_if',      c:'logic', msg:'如果 %1 那么', args:[V('COND')], shape:'stmt', body:['DO'] },
+{ t:'logic_ifelse',  c:'logic', msg:'如果 %1 那么', args:[V('COND')], shape:'stmt', body:['DO','ELSE'] },
+{ t:'logic_compare', c:'logic', msg:'%1 %2 %3', args:[V('A'), DD('OP',[['等于','==='],['不等于','!=='],['大于','>'],['小于','<'],['大于等于','>='],['小于等于','<=']]), V('B')], shape:'value' },
+{ t:'logic_and',     c:'logic', msg:'%1 并且 %2', args:[V('A'), V('B')], shape:'value' },
+{ t:'logic_or',      c:'logic', msg:'%1 或者 %2', args:[V('A'), V('B')], shape:'value' },
+{ t:'logic_not',     c:'logic', msg:'非 %1', args:[V('A')], shape:'value' },
+{ t:'logic_true',    c:'logic', msg:'真', args:[], shape:'value' },
+{ t:'logic_false',   c:'logic', msg:'假', args:[], shape:'value' },
+{ t:'logic_empty',   c:'logic', msg:'空值', args:[], shape:'value' },
+
+{ t:'math_number',   c:'math', msg:'%1', args:[NUMF('NUM',1)], shape:'value' },
+{ t:'math_arith',    c:'math', msg:'%1 %2 %3', args:[V('A'), DD('OP',[['加 +','+'],['减 -','-'],['乘 ×','*'],['除 ÷','/'],['取余','%']]), V('B')], shape:'value' },
+{ t:'math_random',   c:'math', msg:'随机数 %1 到 %2', args:[V('A'), V('B')], shape:'value' },
+{ t:'math_round',    c:'math', msg:'把 %1 四舍五入', args:[V('N')], shape:'value' },
+{ t:'math_abs',      c:'math', msg:'%1 的绝对值', args:[V('N')], shape:'value' },
+{ t:'math_minmax',   c:'math', msg:'取 %1 和 %2 的 %3', args:[V('A'), V('B'), DD('OP',[['最大值','max'],['最小值','min']])], shape:'value' },
+{ t:'math_even',     c:'math', msg:'%1 是偶数吗', args:[V('N')], shape:'value' },
+{ t:'math_tostring', c:'math', msg:'把 %1 转成文本', args:[V('N')], shape:'value' },
+
+{ t:'text_value',    c:'text', msg:'%1', args:[IN('TXT','你好')], shape:'value' },
+{ t:'text_join',     c:'text', msg:'拼接 %1 和 %2', args:[V('A'), V('B')], shape:'value' },
+{ t:'text_length',   c:'text', msg:'%1 的长度', args:[V('T')], shape:'value' },
+{ t:'text_upper',    c:'text', msg:'把 %1 转成大写', args:[V('T')], shape:'value' },
+{ t:'text_lower',    c:'text', msg:'把 %1 转成小写', args:[V('T')], shape:'value' },
+{ t:'text_contains', c:'text', msg:'%1 包含 %2 吗', args:[V('T'), V('S')], shape:'value' },
+{ t:'text_replace',  c:'text', msg:'把 %1 中的 %2 替换为 %3', args:[V('T'), V('A'), V('B')], shape:'value' },
+{ t:'text_slice',    c:'text', msg:'截取 %1 从第 %2 位到第 %3 位', args:[V('T'), V('A'), V('B')], shape:'value' },
+{ t:'text_split',    c:'text', msg:'用 %2 分割 %1', args:[V('T'), V('SEP')], shape:'value' },
+{ t:'text_trim',     c:'text', msg:'去掉 %1 首尾空格', args:[V('T')], shape:'value' },
+{ t:'html_div',      c:'html', msg:'div() class() %1 id() %2', args:[IN('CLASS','box'), IN('ID','myDiv')], shape:'stmt' },
+{ t:'html_span',     c:'html', msg:'span() 文字() %1 id() %2', args:[IN('TEXT','一段文字'), IN('ID','mySpan')], shape:'stmt' },
+{ t:'html_p',        c:'html', msg:'p() 文字() %1 id() %2', args:[IN('TEXT','这是一段段落文字'), IN('ID','myP')], shape:'stmt' },
+{ t:'html_h1',       c:'html', msg:'h1() 文字() %1 id() %2', args:[IN('TEXT','大标题'), IN('ID','myH1')], shape:'stmt' },
+{ t:'html_h2',       c:'html', msg:'h2() 文字() %1 id() %2', args:[IN('TEXT','小标题'), IN('ID','myH2')], shape:'stmt' },
+{ t:'html_button',   c:'html', msg:'button() 文字() %1 id() %2', args:[IN('TEXT','点我'), IN('ID','btn')], shape:'stmt' },
+{ t:'html_input',    c:'html', msg:'input() 提示() %1 id() %2', args:[IN('PH','请输入内容'), IN('ID','myInput')], shape:'stmt' },
+{ t:'html_password', c:'html', msg:'input() password() id() %1', args:[IN('ID','pwd')], shape:'stmt' },
+{ t:'html_textarea', c:'html', msg:'textarea() 提示() %1 id() %2', args:[IN('PH','多行输入'), IN('ID','myArea')], shape:'stmt' },
+{ t:'html_img',      c:'html', msg:'img() src() %1 id() %2', args:[IN('SRC','https://picsum.photos/160'), IN('ID','myImg')], shape:'stmt' },
+{ t:'html_video',    c:'html', msg:'video() src() %1 id() %2', args:[IN('SRC',''), IN('ID','myVideo')], shape:'stmt' },
+{ t:'html_audio',    c:'html', msg:'audio() src() %1 id() %2', args:[IN('SRC',''), IN('ID','myAudio')], shape:'stmt' },
+{ t:'html_a',        c:'html', msg:'a() href() %1 文字() %2', args:[IN('HREF','https://www.example.com'), IN('TEXT','点我跳转')], shape:'stmt' },
+{ t:'html_br',       c:'html', msg:'br()', args:[], shape:'stmt' },
+{ t:'html_hr',       c:'html', msg:'hr()', args:[], shape:'stmt' },
+{ t:'html_label',    c:'html', msg:'label() 文字() %1 for() %2', args:[IN('TEXT','标签'), IN('FOR','myInput')], shape:'stmt' },
+{ t:'html_checkbox', c:'html', msg:'label() checkbox() 文字() %1 id() %2', args:[IN('TEXT','同意'), IN('ID','chk')], shape:'stmt' },
+{ t:'html_radio',    c:'html', msg:'label() radio() 文字() %1 id() %2', args:[IN('TEXT','选项'), IN('ID','rd')], shape:'stmt' },
+{ t:'html_select',   c:'html', msg:'select() 选项(逗号分隔) %1 id() %2', args:[IN('OPTS','选项A,选项B,选项C'), IN('ID','mySelect')], shape:'stmt' },
+{ t:'html_ul',       c:'html', msg:'ul() id() %1', args:[IN('ID','myList')], shape:'stmt' },
+{ t:'html_li',       c:'html', msg:'li() 文字() %1', args:[IN('TEXT','列表项')], shape:'stmt' },
+{ t:'html_table',    c:'html', msg:'table() 行 %1 列 %2 id() %3', args:[NUMF('ROWS',2), NUMF('COLS',3), IN('ID','myTable')], shape:'stmt' },
+{ t:'html_iframe',   c:'html', msg:'iframe() 网址() %1 id() %2', args:[IN('SRC','https://www.example.com'), IN('ID','myFrame')], shape:'stmt' },
+{ t:'html_canvas',   c:'html', msg:'canvas() 宽 %1 高 %2 id() %3', args:[NUMF('W',320), NUMF('H',180), IN('ID','myCanvas')], shape:'stmt' },
+{ t:'html_progress', c:'html', msg:'progress() 值 %1 最大 %2 id() %3', args:[NUMF('VAL',60), NUMF('MAX',100), IN('ID','myProgress')], shape:'stmt' },
+
+{ t:'css_bg',          c:'style', msg:'设置元素 %1 背景色为 %2', args:[IN('ID','box'), COL('COLOR','#dbeafe')], shape:'stmt' },
+{ t:'css_color',       c:'style', msg:'设置元素 %1 文字颜色为 %2', args:[IN('ID','box'), COL('COLOR','#1d4ed8')], shape:'stmt' },
+{ t:'css_size',        c:'style', msg:'设置元素 %1 宽度 %2 高度 %3', args:[IN('ID','box'), IN('W','200px'), IN('H','100px')], shape:'stmt' },
+{ t:'css_font',        c:'style', msg:'设置元素 %1 字号为 %2 px', args:[IN('ID','box'), IN('SIZE','18')], shape:'stmt' },
+{ t:'css_style',       c:'style', msg:'设置元素 %1 的样式 %2 为 %3', args:[IN('ID','box'), IN('PROP','border'), IN('VAL','2px solid #4285f4')], shape:'stmt' },
+{ t:'css_class_add',   c:'style', msg:'给元素 %1 添加类 %2', args:[IN('ID','box'), IN('CLS','active')], shape:'stmt' },
+{ t:'css_class_remove',c:'style', msg:'从元素 %1 移除类 %2', args:[IN('ID','box'), IN('CLS','active')], shape:'stmt' },
+{ t:'css_toggle',      c:'style', msg:'把元素 %1 %2', args:[IN('ID','box'), DD('MODE',[['显示','show'],['隐藏','hide']])], shape:'stmt' },
+{ t:'el_text',         c:'style', msg:'更改文本() id() %1 为 %2', args:[IN('ID','title'), IN('TEXT','新的文字')], shape:'stmt' },
+{ t:'el_html',         c:'style', msg:'设置元素 %1 的 HTML 为 %2', args:[IN('ID','box'), IN('HTML','<b>加粗</b>')], shape:'stmt' },
+{ t:'el_attr',         c:'style', msg:'设置元素 %1 属性 %2 为 %3', args:[IN('ID','myImg'), IN('ATTR','title'), IN('VAL','图片')], shape:'stmt' },
+{ t:'el_value',        c:'style', msg:'输入框 %1 里的内容', args:[IN('ID','myInput')], shape:'value' },
+{ t:'el_clear',        c:'style', msg:'清空输入框 %1', args:[IN('ID','myInput')], shape:'stmt' },
+{ t:'el_append',       c:'style', msg:'把 %1 追加到元素 %2', args:[V('VAL'), IN('ID','myList')], shape:'stmt' },
+
+{ t:'dom_query',  c:'dom', msg:'查找元素 %1', args:[IN('SEL','.box')], shape:'value' },
+{ t:'dom_create', c:'dom', msg:'新建标签 %1', args:[IN('TAG','div')], shape:'value' },
+{ t:'dom_add',    c:'dom', msg:'把 %1 添加到元素 %2', args:[V('EL'), IN('ID','box')], shape:'stmt' },
+{ t:'dom_remove', c:'dom', msg:'删除元素 %1', args:[IN('ID','box')], shape:'stmt' },
+{ t:'dom_count',  c:'dom', msg:'页面上 %1 的数量', args:[IN('SEL','.box')], shape:'value' },
+{ t:'dom_scroll', c:'dom', msg:'滚动到元素 %1', args:[IN('ID','box')], shape:'stmt' },
+
+{ t:'list_new',      c:'list', msg:'创建空列表 %1', args:[IN('NAME','列表1')], shape:'stmt' },
+{ t:'list_add',      c:'list', msg:'向列表 %1 添加 %2', args:[IN('NAME','列表1'), V('VAL')], shape:'stmt' },
+{ t:'list_len',      c:'list', msg:'列表 %1 的长度', args:[IN('NAME','列表1')], shape:'value' },
+{ t:'list_get',      c:'list', msg:'列表 %1 的第 %2 项', args:[IN('NAME','列表1'), V('N')], shape:'value' },
+{ t:'list_remove',   c:'list', msg:'删除列表 %1 的第 %2 项', args:[IN('NAME','列表1'), V('N')], shape:'stmt' },
+{ t:'list_contains', c:'list', msg:'列表 %1 包含 %2 吗', args:[IN('NAME','列表1'), V('VAL')], shape:'value' },
+
+{ t:'time_now',    c:'store', msg:'当前时间', args:[], shape:'value' },
+{ t:'time_stamp',  c:'store', msg:'当前时间戳', args:[], shape:'value' },
+{ t:'store_set',   c:'store', msg:'保存 %1 为 %2', args:[IN('KEY','myKey'), V('VAL')], shape:'stmt' },
+{ t:'store_get',   c:'store', msg:'读取 %1', args:[IN('KEY','myKey')], shape:'value' },
+{ t:'store_del',   c:'store', msg:'删除存储 %1', args:[IN('KEY','myKey')], shape:'stmt' },
+{ t:'timer_set',   c:'store', msg:'延时 %1 毫秒后执行', args:[V('MS')], shape:'stmt', body:['DO'] },
+{ t:'timer_clear', c:'store', msg:'清除所有定时器', args:[], shape:'stmt' },
+
+{ t:'media_play',   c:'page', msg:'播放 %1', args:[IN('ID','myVideo')], shape:'stmt' },
+{ t:'media_pause',  c:'page', msg:'暂停 %1', args:[IN('ID','myVideo')], shape:'stmt' },
+{ t:'media_volume', c:'page', msg:'设置 %1 的音量为 %2', args:[IN('ID','myAudio'), V('VAL')], shape:'stmt' },
+{ t:'page_open',    c:'page', msg:'打开网址 %1', args:[IN('URL','https://www.example.com')], shape:'stmt' },
+{ t:'page_alert',   c:'page', msg:'弹窗提示 %1', args:[V('TXT')], shape:'stmt' },
+{ t:'page_title',   c:'page', msg:'设置页面标题为 %1', args:[V('TXT')], shape:'stmt' },
+{ t:'page_log',     c:'page', msg:'控制台输出 %1', args:[V('TXT')], shape:'stmt' },
+{ t:'page_reload',  c:'page', msg:'刷新页面', args:[], shape:'stmt' },
+
+{ t:'el_text_val',   c:'style', msg:'更改文本() id() %1 为 %2（内容可接积木）', args:[IN('ID','title'), V('TXT')], shape:'stmt' },
+
+/* ---------- MQTT 物联网 ---------- */
+{ t:'mqtt_connect',   c:'mqtt', msg:'连接 MQTT 服务器 %1 客户端ID %2', args:[IN('URL','wss://broker.emqx.io:8084/mqtt'), IN('CID','gera')], shape:'stmt' },
+{ t:'mqtt_subscribe', c:'mqtt', msg:'订阅主题 %1', args:[IN('TOPIC','demo/hello')], shape:'stmt' },
+{ t:'mqtt_unsubscribe',c:'mqtt', msg:'取消订阅主题 %1', args:[IN('TOPIC','demo/hello')], shape:'stmt' },
+{ t:'mqtt_publish',   c:'mqtt', msg:'向主题 %1 发布消息 %2', args:[IN('TOPIC','demo/hello'), V('MSG')], shape:'stmt' },
+{ t:'mqtt_disconnect',c:'mqtt', msg:'断开 MQTT 连接', args:[], shape:'stmt' },
+{ t:'mqtt_on_connect',c:'mqtt', msg:'当 MQTT 连接成功时', args:[], shape:'top', body:['DO'] },
+{ t:'mqtt_on_message',c:'mqtt', msg:'当收到主题 %1 的消息时', args:[IN('TOPIC','demo/hello')], shape:'top', body:['DO'] },
+{ t:'mqtt_msg',       c:'mqtt', msg:'收到的消息内容', args:[], shape:'value' },
+{ t:'mqtt_topic',     c:'mqtt', msg:'收到消息的主题', args:[], shape:'value' },
+{ t:'mqtt_connected', c:'mqtt', msg:'MQTT 已连接', args:[], shape:'value' }
+];
+/*__BLOCKS_END__*/
+
+(function () {
+    var map = {};
+    CATS.forEach(function (c) { map[c.k] = c.c; });
+    BLOCKS.forEach(function (d) { d.colour = map[d.c] || '#4285f4'; });
+    /* 统一加前缀，避免与 Blockly 内置积木重名 */
+    BLOCKS.forEach(function (d) { d.t = 'q_' + d.t; });
+})();
+
+/* ============================================================
+   二、代码生成：工具函数
+   ============================================================ */
+var P = function (i) { return new Array(i + 1).join('  '); };
+function gv(b, n) { return b.getFieldValue(n); }
+function gb(b, n) { return b.getInputTargetBlock(n); }
+
+function Q(s) {
+    return "'" + String(s === undefined || s === null ? '' : s)
+        .replace(/\\/g, '\\\\').replace(/'/g, "\\'")
+        .replace(/\r/g, '').replace(/\n/g, '\\n') + "'";
+}
+function A(s) {
+    return String(s === undefined || s === null ? '' : s)
+        .replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+function E(s) {
+    return String(s === undefined || s === null ? '' : s)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+function vname(s) {
+    s = String(s === undefined || s === null ? '' : s).trim() || 'v';
+    s = s.replace(/[^\p{L}\p{N}_$]/gu, '_');
+    if (/^[0-9]/.test(s)) s = 'v_' + s;
+    return s;
+}
+function unit(v) {
+    v = String(v === undefined || v === null ? '' : v).trim();
+    return /^-?\d+(\.\d+)?$/.test(v) ? v + 'px' : v;
+}
+function numOr(v, d) {
+    var n = Number(v);
+    return isNaN(n) ? d : n;
+}
+
+/* 表达式积木 → JS 表达式 */
+function exprOf(b, fb) {
+    if (!b) return fb === undefined ? 'null' : fb;
+    var t = String(b.type).replace(/^q_/, '');
+    var A1 = function (n, d) { return exprOf(b.getInputTargetBlock(n), d); };
+
+    switch (t) {
+        case 'math_number':   return String(numOr(gv(b, 'NUM'), 0));
+        case 'math_arith':    return '(' + A1('A', 0) + ' ' + gv(b, 'OP') + ' ' + A1('B', 0) + ')';
+        case 'math_random':   return '(Math.floor(Math.random() * (' + A1('B', 1) + ' - ' + A1('A', 1) + ' + 1)) + ' + A1('A', 1) + ')';
+        case 'math_round':    return 'Math.round(' + A1('N', 0) + ')';
+        case 'math_abs':      return 'Math.abs(' + A1('N', 0) + ')';
+        case 'math_minmax':   return 'Math.' + gv(b, 'OP') + '(' + A1('A', 0) + ', ' + A1('B', 0) + ')';
+        case 'math_even':     return '(' + A1('N', 0) + ' % 2 === 0)';
+        case 'math_tostring': return 'String(' + A1('N', 0) + ')';
+        case 'var_type':      return 'typeof ' + vname(gv(b, 'NAME'));
+
+        case 'logic_true':    return 'true';
+        case 'logic_false':   return 'false';
+        case 'logic_empty':   return 'null';
+        case 'logic_compare': return '(' + A1('A', "''") + ' ' + gv(b, 'OP') + ' ' + A1('B', "''") + ')';
+        case 'logic_and':     return '(' + A1('A', 'false') + ' && ' + A1('B', 'false') + ')';
+        case 'logic_or':      return '(' + A1('A', 'false') + ' || ' + A1('B', 'false') + ')';
+        case 'logic_not':     return '(!' + A1('A', 'false') + ')';
+
+        case 'text_value':    return Q(gv(b, 'TXT'));
+        case 'text_join':     return 'String(' + A1('A', "''") + ') + String(' + A1('B', "''") + ')';
+        case 'text_length':   return 'String(' + A1('T', "''") + ').length';
+        case 'text_upper':    return 'String(' + A1('T', "''") + ').toUpperCase()';
+        case 'text_lower':    return 'String(' + A1('T', "''") + ').toLowerCase()';
+        case 'text_contains': return 'String(' + A1('T', "''") + ').includes(String(' + A1('S', "''") + '))';
+        case 'text_replace':  return 'String(' + A1('T', "''") + ').split(String(' + A1('A', "''") + ')).join(String(' + A1('B', "''") + '))';
+        case 'text_slice':    return 'String(' + A1('T', "''") + ').substring(Number(' + A1('A', 1) + ')-1, Number(' + A1('B', 1) + '))';
+        case 'text_split':    return 'String(' + A1('T', "''") + ').split(String(' + A1('SEP', "''") + '))';
+        case 'text_trim':     return 'String(' + A1('T', "''") + ').trim()';
+
+        case 'el_value':      return 'document.getElementById(' + Q(gv(b, 'ID')) + ').value';
+        case 'dom_query':     return 'document.querySelector(' + Q(gv(b, 'SEL')) + ')';
+        case 'dom_create':    return 'document.createElement(' + Q(gv(b, 'TAG')) + ')';
+        case 'dom_count':     return 'document.querySelectorAll(' + Q(gv(b, 'SEL')) + ').length';
+
+        case 'list_len':      return vname(gv(b, 'NAME')) + '.length';
+        case 'list_get':      return vname(gv(b, 'NAME')) + '[Number(' + A1('N', 1) + ')-1]';
+        case 'list_contains': return vname(gv(b, 'NAME')) + '.includes(' + A1('VAL', 'null') + ')';
+
+        case 'time_now':      return "new Date().toLocaleString('zh-CN')";
+        case 'time_stamp':    return 'Date.now()';
+        case 'store_get':     return 'localStorage.getItem(' + Q(gv(b, 'KEY')) + ')';
+
+        case 'mqtt_msg':      return "(window.__mqtt && window.__mqtt.lastMsg) || ''";
+        case 'mqtt_topic':    return "(window.__mqtt && window.__mqtt.lastTopic) || ''";
+        case 'mqtt_connected':return '!!(window.__mqtt && window.__mqtt.client && window.__mqtt.client.connected)';
+
+        default: return fb === undefined ? 'null' : fb;
+    }
+}
+/* HTML 组件积木 → HTML 字符串 */
+var HTMLGEN = {
+    html_div: function (b) {
+        return '<div id="' + A(gv(b, 'ID')) + '" class="' + A(gv(b, 'CLASS')) + '"></div>';
+    },
+    html_span: function (b) {
+        return '<span id="' + A(gv(b, 'ID')) + '">' + E(gv(b, 'TEXT')) + '</span>';
+    },
+    html_p: function (b) {
+        return '<p id="' + A(gv(b, 'ID')) + '">' + E(gv(b, 'TEXT')) + '</p>';
+    },
+    html_h1: function (b) {
+        return '<h1 id="' + A(gv(b, 'ID')) + '">' + E(gv(b, 'TEXT')) + '</h1>';
+    },
+    html_h2: function (b) {
+        return '<h2 id="' + A(gv(b, 'ID')) + '">' + E(gv(b, 'TEXT')) + '</h2>';
+    },
+    html_button: function (b) {
+        return '<button id="' + A(gv(b, 'ID')) + '">' + E(gv(b, 'TEXT')) + '</button>';
+    },
+    html_input: function (b) {
+        return '<input id="' + A(gv(b, 'ID')) + '" type="text" placeholder="' + A(gv(b, 'PH')) + '">';
+    },
+    html_password: function (b) {
+        return '<input id="' + A(gv(b, 'ID')) + '" type="password" placeholder="请输入密码">';
+    },
+    html_textarea: function (b) {
+        return '<textarea id="' + A(gv(b, 'ID')) + '" placeholder="' + A(gv(b, 'PH')) + '"></textarea>';
+    },
+    html_img: function (b) {
+        return '<img id="' + A(gv(b, 'ID')) + '" src="' + A(gv(b, 'SRC')) + '" alt="图片" style="max-width:100%;border-radius:6px">';
+    },
+    html_video: function (b) {
+        return '<video id="' + A(gv(b, 'ID')) + '" src="' + A(gv(b, 'SRC')) + '" controls style="max-width:100%;border-radius:6px"></video>';
+    },
+    html_audio: function (b) {
+        return '<audio id="' + A(gv(b, 'ID')) + '" src="' + A(gv(b, 'SRC')) + '" controls></audio>';
+    },
+    html_a: function (b) {
+        return '<a id="' + A(gv(b, 'ID') || 'link') + '" href="' + A(gv(b, 'HREF')) + '" target="_blank">' + E(gv(b, 'TEXT')) + '</a>';
+    },
+    html_br: function () { return '<br>'; },
+    html_hr: function () { return '<hr>'; },
+    html_label: function (b) {
+        return '<label for="' + A(gv(b, 'FOR')) + '">' + E(gv(b, 'TEXT')) + '</label>';
+    },
+    html_checkbox: function (b) {
+        return '<label style="display:inline-flex;gap:6px;align-items:center"><input id="' + A(gv(b, 'ID')) + '" type="checkbox">' + E(gv(b, 'TEXT')) + '</label>';
+    },
+    html_radio: function (b) {
+        return '<label style="display:inline-flex;gap:6px;align-items:center"><input id="' + A(gv(b, 'ID')) + '" type="radio" name="radioGroup">' + E(gv(b, 'TEXT')) + '</label>';
+    },
+    html_select: function (b) {
+        var opts = String(gv(b, 'OPTS') || '').split(',').map(function (o) {
+            return '<option>' + E(String(o).trim()) + '</option>';
+        }).join('');
+        return '<select id="' + A(gv(b, 'ID')) + '">' + opts + '</select>';
+    },
+    html_ul: function (b) {
+        return '<ul id="' + A(gv(b, 'ID')) + '"></ul>';
+    },
+    html_li: function (b) {
+        return '<li>' + E(gv(b, 'TEXT')) + '</li>';
+    },
+    html_table: function (b) {
+        var r = Math.max(1, Math.min(20, Math.round(numOr(gv(b, 'ROWS'), 2))));
+        var c = Math.max(1, Math.min(20, Math.round(numOr(gv(b, 'COLS'), 3))));
+        var s = '<table id="' + A(gv(b, 'ID')) + '" border="1" cellpadding="6" cellspacing="0" style="border-collapse:collapse">';
+        for (var i = 0; i < r; i++) {
+            s += '<tr>';
+            for (var j = 0; j < c; j++) s += '<td>单元格</td>';
+            s += '</tr>';
+        }
+        return s + '</table>';
+    },
+    html_iframe: function (b) {
+        return '<iframe id="' + A(gv(b, 'ID')) + '" src="' + A(gv(b, 'SRC')) + '" style="width:320px;height:200px;border:1px solid #ccd6e0"></iframe>';
+    },
+    html_canvas: function (b) {
+        return '<canvas id="' + A(gv(b, 'ID')) + '" width="' + numOr(gv(b, 'W'), 320) + '" height="' + numOr(gv(b, 'H'), 180) + '" style="border:1px solid #ccd6e0;border-radius:6px"></canvas>';
+    },
+    html_progress: function (b) {
+        return '<progress id="' + A(gv(b, 'ID')) + '" value="' + numOr(gv(b, 'VAL'), 0) + '" max="' + numOr(gv(b, 'MAX'), 100) + '"></progress>';
+    }
+};/* ---------- 遍历与语句生成 ---------- */
+var htmlParts = [];
+var g = {};
+
+function genBlock(b, i) {
+    var k = String(b.type).replace(/^q_/, '');
+    if (Object.prototype.hasOwnProperty.call(HTMLGEN, k)) {
+        htmlParts.push(P(i) + HTMLGEN[k](b));
+        return [];
+    }
+    var fn = g[k];
+    return fn ? fn(b, i) : [];
+}
+function genChain(first, i) {
+    var out = [], b = first, guard = 0;
+    while (b && guard++ < 5000) {
+        out = out.concat(genBlock(b, i));
+        b = b.getNextBlock();
+    }
+    return out;
+}
+function genBody(b, name, i) { return genChain(b.getInputTargetBlock(name), i); }
+
+/* 元素操作统一包一层空值判断，避免报错 */
+function elAct(id, code) {
+    return '(function(){var e=document.getElementById(' + Q(id) + '); if(e){' + code + '}})();';
+}
+
+/* 事件 */
+g.ev_load = function (b, i) {
+    return [P(i) + "window.addEventListener('load', function () {"]
+        .concat(genBody(b, 'DO', i + 1), [P(i) + '});']);
+};
+g.ev_click = function (b, i) {
+    return [P(i) + 'document.getElementById(' + Q(gv(b, 'ID')) + ").addEventListener('click', function () {"]
+        .concat(genBody(b, 'DO', i + 1), [P(i) + '});']);
+};
+g.ev_change = function (b, i) {
+    return [P(i) + 'document.getElementById(' + Q(gv(b, 'ID')) + ").addEventListener('change', function () {"]
+        .concat(genBody(b, 'DO', i + 1), [P(i) + '});']);
+};
+g.ev_mouseover = function (b, i) {
+    return [P(i) + 'document.getElementById(' + Q(gv(b, 'ID')) + ").addEventListener('mouseover', function () {"]
+        .concat(genBody(b, 'DO', i + 1), [P(i) + '});']);
+};
+g.ev_key = function (b, i) {
+    return [P(i) + "document.addEventListener('keydown', function (e) {",
+            P(i + 1) + 'if (e.key === ' + Q(gv(b, 'KEY')) + ') {']
+        .concat(genBody(b, 'DO', i + 2), [P(i + 1) + '}', P(i) + '});']);
+};
+g.ev_submit = function (b, i) {
+    return [P(i) + 'document.getElementById(' + Q(gv(b, 'ID')) + ").addEventListener('submit', function (e) {",
+            P(i + 1) + 'e.preventDefault();']
+        .concat(genBody(b, 'DO', i + 2), [P(i) + '});']);
+};
+
+/* 变量 */
+g.var_declare = function (b, i) {
+    return [P(i) + 'let ' + vname(gv(b, 'NAME')) + ' = ' + exprOf(gb(b, 'VALUE'), '0') + ';'];
+};
+g.var_set = function (b, i) {
+    return [P(i) + vname(gv(b, 'NAME')) + ' = ' + exprOf(gb(b, 'VALUE'), '0') + ';'];
+};
+g.var_change = function (b, i) {
+    return [P(i) + vname(gv(b, 'NAME')) + ' += ' + exprOf(gb(b, 'VALUE'), '0') + ';'];
+};
+g.var_show = function (b, i) {
+    return [P(i) + 'console.log(' + Q(gv(b, 'NAME') + ' =') + ', ' + vname(gv(b, 'NAME')) + ');'];
+};
+g.var_prompt = function (b, i) {
+    return [P(i) + vname(gv(b, 'NAME')) + ' = window.prompt(' + Q(gv(b, 'TIP')) + ') || ' + Q('') + ';'];
+};
+
+/* 循环 */
+g.loop_repeat = function (b, i) {
+    return [P(i) + 'for (let i = 0; i < Number(' + exprOf(gb(b, 'TIMES'), 0) + '); i++) {']
+        .concat(genBody(b, 'DO', i + 1), [P(i) + '}']);
+};
+g.loop_while = function (b, i) {
+    return [P(i) + 'while (' + exprOf(gb(b, 'COND'), 'false') + ') {']
+        .concat(genBody(b, 'DO', i + 1), [P(i) + '}']);
+};
+g.loop_until = function (b, i) {
+    return [P(i) + 'while (!(' + exprOf(gb(b, 'COND'), 'false') + ')) {']
+        .concat(genBody(b, 'DO', i + 1), [P(i) + '}']);
+};
+g.loop_foreach = function (b, i) {
+    return [P(i) + 'for (const ' + vname(gv(b, 'ITEM')) + ' of ' + vname(gv(b, 'LIST')) + ') {']
+        .concat(genBody(b, 'DO', i + 1), [P(i) + '}']);
+};
+g.loop_interval = function (b, i) {
+    return [P(i) + 'window.__timers = window.__timers || [];',
+            P(i) + 'window.__timers.push(setInterval(function () {']
+        .concat(genBody(b, 'DO', i + 1), [P(i) + '}, Number(' + exprOf(gb(b, 'MS'), 1000) + ')));']);
+};
+g.loop_wait = function (b, i) {
+    return [P(i) + '{ const __s = Date.now(); while (Date.now() - __s < Number(' + exprOf(gb(b, 'MS'), 0) + ')) {} }'];
+};
+g.loop_break = function (b, i) { return [P(i) + 'break;']; };
+g.loop_continue = function (b, i) { return [P(i) + 'continue;']; };
+
+/* 条件 */
+g.logic_if = function (b, i) {
+    return [P(i) + 'if (' + exprOf(gb(b, 'COND'), 'false') + ') {']
+        .concat(genBody(b, 'DO', i + 1), [P(i) + '}']);
+};
+g.logic_ifelse = function (b, i) {
+    return [P(i) + 'if (' + exprOf(gb(b, 'COND'), 'false') + ') {']
+        .concat(genBody(b, 'DO', i + 1), [P(i) + '} else {'], genBody(b, 'ELSE', i + 1), [P(i) + '}']);
+};
+
+/* 样式与内容 */
+g.css_bg = function (b, i) {
+    return [P(i) + elAct(gv(b, 'ID'), 'e.style.backgroundColor = ' + Q(gv(b, 'COLOR')) + ';')];
+};
+g.css_color = function (b, i) {
+    return [P(i) + elAct(gv(b, 'ID'), 'e.style.color = ' + Q(gv(b, 'COLOR')) + ';')];
+};
+g.css_size = function (b, i) {
+    return [P(i) + elAct(gv(b, 'ID'), 'e.style.width = ' + Q(unit(gv(b, 'W'))) + '; e.style.height = ' + Q(unit(gv(b, 'H'))) + ';')];
+};
+g.css_font = function (b, i) {
+    return [P(i) + elAct(gv(b, 'ID'), 'e.style.fontSize = ' + Q(numOr(gv(b, 'SIZE'), 16) + 'px') + ';')];
+};
+g.css_style = function (b, i) {
+    return [P(i) + elAct(gv(b, 'ID'), 'e.style.setProperty(' + Q(gv(b, 'PROP')) + ', ' + Q(gv(b, 'VAL')) + ');')];
+};
+g.css_class_add = function (b, i) {
+    return [P(i) + elAct(gv(b, 'ID'), 'e.classList.add(' + Q(gv(b, 'CLS')) + ');')];
+};
+g.css_class_remove = function (b, i) {
+    return [P(i) + elAct(gv(b, 'ID'), 'e.classList.remove(' + Q(gv(b, 'CLS')) + ');')];
+};
+g.css_toggle = function (b, i) {
+    var show = gv(b, 'MODE') === 'show';
+    return [P(i) + elAct(gv(b, 'ID'), "e.style.display = '" + (show ? 'block' : 'none') + "';")];
+};
+g.el_text = function (b, i) {
+    return [P(i) + elAct(gv(b, 'ID'), 'e.innerText = ' + Q(gv(b, 'TEXT')) + ';')];
+};
+g.el_html = function (b, i) {
+    return [P(i) + elAct(gv(b, 'ID'), 'e.innerHTML = ' + Q(gv(b, 'HTML')) + ';')];
+};
+g.el_attr = function (b, i) {
+    return [P(i) + elAct(gv(b, 'ID'), 'e.setAttribute(' + Q(gv(b, 'ATTR')) + ', ' + Q(gv(b, 'VAL')) + ');')];
+};
+g.el_clear = function (b, i) {
+    return [P(i) + elAct(gv(b, 'ID'), "e.value = '';")];
+};
+g.el_append = function (b, i) {
+    return [P(i) + elAct(gv(b, 'ID'), "e.insertAdjacentHTML('beforeend', String(" + exprOf(gb(b, 'VAL'), "''") + '));')];
+};
+
+/* 元素操作 */
+g.dom_add = function (b, i) {
+    return [P(i) + elAct(gv(b, 'ID'), 'e.appendChild(' + exprOf(gb(b, 'EL'), 'document.createElement("div")') + ');')];
+};
+g.dom_remove = function (b, i) {
+    return [P(i) + elAct(gv(b, 'ID'), 'e.remove();')];
+};
+g.dom_scroll = function (b, i) {
+    return [P(i) + elAct(gv(b, 'ID'), "e.scrollIntoView({behavior:'smooth',block:'center'});")];
+};
+
+/* 列表 */
+g.list_new = function (b, i) {
+    return [P(i) + 'let ' + vname(gv(b, 'NAME')) + ' = [];'];
+};
+g.list_add = function (b, i) {
+    return [P(i) + vname(gv(b, 'NAME')) + '.push(' + exprOf(gb(b, 'VAL'), 'null') + ');'];
+};
+g.list_remove = function (b, i) {
+    return [P(i) + vname(gv(b, 'NAME')) + '.splice(Number(' + exprOf(gb(b, 'N'), 1) + ')-1, 1);'];
+};
+
+/* 时间与存储 */
+g.store_set = function (b, i) {
+    return [P(i) + 'localStorage.setItem(' + Q(gv(b, 'KEY')) + ', String(' + exprOf(gb(b, 'VAL'), "''") + '));'];
+};
+g.store_del = function (b, i) {
+    return [P(i) + 'localStorage.removeItem(' + Q(gv(b, 'KEY')) + ');'];
+};
+g.timer_set = function (b, i) {
+    return [P(i) + 'window.__timers = window.__timers || [];',
+            P(i) + 'window.__timers.push(setTimeout(function () {']
+        .concat(genBody(b, 'DO', i + 1), [P(i) + '}, Number(' + exprOf(gb(b, 'MS'), 0) + ')));']);
+};
+g.timer_clear = function (b, i) {
+    return [P(i) + '(window.__timers || []).forEach(function (t) { clearTimeout(t); clearInterval(t); });',
+            P(i) + 'window.__timers = [];'];
+};
+
+/* 媒体与页面 */
+g.media_play = function (b, i) {
+    return [P(i) + elAct(gv(b, 'ID'), 'if (e.play) e.play();')];
+};
+g.media_pause = function (b, i) {
+    return [P(i) + elAct(gv(b, 'ID'), 'if (e.pause) e.pause();')];
+};
+g.media_volume = function (b, i) {
+    return [P(i) + elAct(gv(b, 'ID'), 'e.volume = Math.max(0, Math.min(1, Number(' + exprOf(gb(b, 'VAL'), 1) + ')));')];
+};
+g.page_open = function (b, i) {
+    return [P(i) + 'window.open(' + Q(gv(b, 'URL')) + ", '_blank');"];
+};
+g.page_alert = function (b, i) {
+    return [P(i) + 'alert(String(' + exprOf(gb(b, 'TXT'), "''") + '));'];
+};
+g.page_title = function (b, i) {
+    return [P(i) + 'document.title = String(' + exprOf(gb(b, 'TXT'), "''") + ');'];
+};
+g.page_log = function (b, i) {
+    return [P(i) + 'console.log(' + exprOf(gb(b, 'TXT'), "''") + ');'];
+};
+g.page_reload = function (b, i) { return [P(i) + 'location.reload();']; };
+
+/* 内容可接积木的更改文本 */
+g.el_text_val = function (b, i) {
+    return [P(i) + elAct(gv(b, 'ID'), 'e.innerText = String(' + exprOf(gb(b, 'TXT'), "''") + ');')];
+};
+
+/* MQTT 物联网 */
+g.mqtt_connect = function (b, i) {
+    return [
+        P(i) + "if (typeof mqtt === 'undefined') { console.error('MQTT 库未加载，请检查网络'); }",
+        P(i) + 'else if (!window.__mqtt.client) {',
+        P(i + 1) + 'window.__mqtt.client = mqtt.connect(' + Q(gv(b, 'URL')) + ', { clientId: ' + Q(gv(b, 'CID')) + ' + Math.random().toString(16).slice(2, 8), reconnectPeriod: 3000 });',
+        P(i + 1) + "window.__mqtt.client.on('message', function (t, p) {",
+        P(i + 2) + 'window.__mqtt.lastMsg = p.toString();',
+        P(i + 2) + 'window.__mqtt.lastTopic = t;',
+        P(i + 2) + 'window.__mqtt.onMessage.forEach(function (f) { f(t, p.toString()); });',
+        P(i + 1) + '});',
+        P(i + 1) + "window.__mqtt.client.on('connect', function () {",
+        P(i + 2) + 'window.__mqtt.onConnect.forEach(function (f) { f(); });',
+        P(i + 1) + '});',
+        P(i) + '}'
+    ];
+};
+g.mqtt_subscribe = function (b, i) {
+    return [P(i) + 'if (window.__mqtt && window.__mqtt.client) { window.__mqtt.client.subscribe(' + Q(gv(b, 'TOPIC')) + ", function (err) { if (err) console.error('订阅失败', err); }); } else { console.warn('请先执行「连接 MQTT 服务器」积木'); }"];
+};
+g.mqtt_unsubscribe = function (b, i) {
+    return [P(i) + 'if (window.__mqtt && window.__mqtt.client) window.__mqtt.client.unsubscribe(' + Q(gv(b, 'TOPIC')) + ');'];
+};
+g.mqtt_publish = function (b, i) {
+    return [P(i) + 'if (window.__mqtt && window.__mqtt.client) window.__mqtt.client.publish(' + Q(gv(b, 'TOPIC')) + ', String(' + exprOf(gb(b, 'MSG'), "''") + '));'];
+};
+g.mqtt_disconnect = function (b, i) {
+    return [P(i) + 'if (window.__mqtt && window.__mqtt.client) { window.__mqtt.client.end(true); window.__mqtt.client = null; }'];
+};
+g.mqtt_on_connect = function (b, i) {
+    return [P(i) + 'window.__mqtt.onConnect.push(function () {']
+        .concat(genBody(b, 'DO', i + 1), [P(i) + '});']);
+};
+g.mqtt_on_message = function (b, i) {
+    var t = gv(b, 'TOPIC');
+    return [P(i) + 'window.__mqtt.onMessage.push(function (topic, msg) {',
+            P(i + 1) + 'if (topic !== ' + Q(t) + " && " + Q(t) + " !== '*') return;"]
+        .concat(genBody(b, 'DO', i + 2), [P(i) + '});']);
+};
+
+/* ============================================================
+   三、生成成品并刷新预览
+   ============================================================ */
+var codeOutput = document.getElementById('code-output');
+var previewArea = document.getElementById('preview-area');
+var statEl = document.getElementById('stat');
+var workspace = null;
+var lastDoc = '';
+var updateTimer = null;
+
+function buildDoc() {
+    htmlParts = [];
+    var lines = [];
+    if (workspace) {
+        workspace.getTopBlocks(true).forEach(function (tp) {
+            lines = lines.concat(genChain(tp, 0));
+        });
+    }
+    var htmlCode = htmlParts.join('\n');
+    var jsCode = lines.join('\n');
+
+    /* 画布里有 MQTT 积木时，才额外引入浏览器端 MQTT 库（mqtt.js） */
+    var usesMqtt = false;
+    if (workspace) {
+        workspace.getAllBlocks(false).forEach(function (b) {
+            if (b.type.indexOf('mqtt_') >= 0) usesMqtt = true;
+        });
+    }
+
+    var body = htmlCode || '<p style="color:#99a3ae">（还没有 HTML 组件积木，点左侧蓝色「HTML 组件」分类试试）</p>';
+    var script = '';
+    if (jsCode) {
+        var lib = usesMqtt
+            ? '<script src="https://unpkg.com/mqtt@5.10.3/dist/mqtt.min.js"><\/script>\n'
+            : '';
+        var prelude = usesMqtt
+            ? "window.__mqtt = window.__mqtt || {};\n" +
+              "window.__mqtt.lastMsg = window.__mqtt.lastMsg || '';\n" +
+              "window.__mqtt.lastTopic = window.__mqtt.lastTopic || '';\n" +
+              "window.__mqtt.onConnect = window.__mqtt.onConnect || [];\n" +
+              "window.__mqtt.onMessage = window.__mqtt.onMessage || [];\n"
+            : '';
+        script = '\n' + lib + '<script>\ntry {\n' +
+            (prelude + jsCode).split('\n').map(function (l) { return '  ' + l; }).join('\n') +
+            '\n} catch (err) {\n  console.error(err);\n}\n<\/script>\n';
+    }
+    return '<!DOCTYPE html>\n<html lang="zh-CN">\n<head>\n<meta charset="UTF-8">\n' +
+        '<meta name="viewport" content="width=device-width, initial-scale=1.0">\n' +
+        '<title>我的页面</title>\n<style>\n' +
+        'body{font-family:"Microsoft YaHei",sans-serif;padding:16px;line-height:1.7}\n' +
+        '</style>\n</head>\n<body>\n' + body + '\n' + script + '</body>\n</html>';
+}
+
+function updateOutput() {
+    var doc = buildDoc();
+    codeOutput.value = doc;
+    if (doc !== lastDoc) {
+        lastDoc = doc;
+        previewArea.srcdoc = doc;
+    }
+    var n = workspace ? workspace.getAllBlocks(false).length : 0;
+    if (statEl) statEl.textContent = '· 画布 ' + n + ' 块 / 积木库 ' + BLOCKS.length + ' 种';
+}
+
+function scheduleUpdate() {
+    if (updateTimer) clearTimeout(updateTimer);
+    updateTimer = setTimeout(updateOutput, 80);
+}
+
+/* ============================================================
+   四、Blockly：Zelos 渲染器初始化
+   ============================================================ */
+function buildToolbox() {
+    var xml = '<xml>';
+    CATS.forEach(function (c) {
+        xml += '<category name="' + c.n + '" colour="' + c.c + '">';
+        BLOCKS.forEach(function (d) {
+            if (d.c === c.k) xml += '<block type="' + d.t + '"></block>';
+        });
+        xml += '</category>';
+    });
+    return xml + '</xml>';
+}
+
+function buildDefs() {
+    return BLOCKS.map(function (d) {
+        var j = { type: d.t, message0: d.msg, args0: d.args || [], colour: d.colour, inputsInline: true };
+        if (d.shape === 'value') {
+            j.output = null;
+        } else {
+            if (d.shape !== 'top') j.previousStatement = null;
+            j.nextStatement = null;
+            if (d.body) {
+                if (d.body.indexOf('DO') >= 0) {
+                    j.message1 = '%1';
+                    j.args1 = [{ type: 'input_statement', name: 'DO' }];
+                }
+                if (d.body.indexOf('ELSE') >= 0) {
+                    j.message2 = '否则 %1';
+                    j.args2 = [{ type: 'input_statement', name: 'ELSE' }];
+                }
+            }
+        }
+        return j;
+    });
+}
+
+function makeTheme() {
+    try {
+        return Blockly.Theme.defineTheme('geraBlue', {
+            base: Blockly.Themes.Classic,
+            componentStyles: {
+                workspaceBackgroundColour: '#f4f6f9',
+                toolboxBackgroundColour: '#ffffff',
+                toolboxForegroundColour: '#37414d',
+                flyoutBackgroundColour: '#fbfcfe',
+                flyoutForegroundColour: '#5b6673',
+                flyoutOpacity: 0.96,
+                scrollbarColour: '#c8d2dd',
+                insertionMarkerColour: '#4285f4',
+                insertionMarkerOpacity: 0.4,
+                cursorColour: '#4285f4'
+            },
+            fontStyle: { family: '"Microsoft YaHei", sans-serif', size: 11 }
+        });
+    } catch (e) {
+        console.warn('主题创建失败，使用默认主题', e);
+        return null;
+    }
+}
+
+var DEMO_XML =
+    '<xml>' +
+    '<block type="q_html_h1" x="40" y="40"><field name="TEXT">你好，积木世界</field><field name="ID">title</field></block>' +
+    '<block type="q_html_p" x="40" y="110"><field name="TEXT">点击下面的按钮，看看会发生什么。</field><field name="ID">hint</field></block>' +
+    '<block type="q_html_button" x="40" y="200"><field name="TEXT">点我一下</field><field name="ID">btn</field></block>' +
+    '<block type="q_ev_click" x="430" y="40"><field name="ID">btn</field><statement name="DO">' +
+    '<block type="q_el_text"><field name="ID">title</field><field name="TEXT">按钮被点啦！</field><next>' +
+    '<block type="q_css_color"><field name="ID">title</field><field name="COLOR">#4285f4</field></block>' +
+    '</next></block></statement></block>' +
+    '</xml>';
+
+var DEMO_MQTT_XML =
+    '<xml>' +
+    '<block type="q_html_h1" x="40" y="40"><field name="TEXT">MQTT 测试面板</field><field name="ID">mqttTitle</field></block>' +
+    '<block type="q_html_button" x="40" y="110"><field name="TEXT">发布一条消息</field><field name="ID">pubBtn</field></block>' +
+    '<block type="q_mqtt_connect" x="40" y="200"><field name="URL">wss://broker.emqx.io:8084/mqtt</field><field name="CID">gera</field><next>' +
+    '<block type="q_mqtt_subscribe"><field name="TOPIC">demo/hello</field></block>' +
+    '</next></block>' +
+    '<block type="q_ev_click" x="40" y="380"><field name="ID">pubBtn</field><statement name="DO">' +
+    '<block type="q_mqtt_publish"><field name="TOPIC">demo/hello</field><value name="MSG">' +
+    '<block type="q_text_value"><field name="TXT">你好，MQTT！</field></block></value></block>' +
+    '</statement></block>' +
+    '<block type="q_mqtt_on_message" x="500" y="40"><field name="TOPIC">demo/hello</field><statement name="DO">' +
+    '<block type="q_el_text_val"><field name="ID">mqttTitle</field><value name="TXT">' +
+    '<block type="q_mqtt_msg"></block></value></block>' +
+    '</statement></block>' +
+    '</xml>';
+
+function loadXmlDemo(xmlStr) {
+    if (!workspace) return;
+    workspace.clear();
+    try {
+        var dom = Blockly.utils.xml.textToDom(xmlStr);
+        Blockly.Xml.domToWorkspace(dom, workspace);
+    } catch (e) {
+        console.error('示例载入失败', e);
+    }
+    updateOutput();
+}
+function loadDemo() { loadXmlDemo(DEMO_XML); }
+
+function boot() {
+    if (!window.Blockly) { failLoad(); return; }
+    var loading = document.getElementById('loading');
+
+    try {
+        Blockly.defineBlocksWithJsonArray(buildDefs());
+    } catch (e) {
+        console.error('积木定义失败', e);
+    }
+
+    var opts = {
+        renderer: 'zelos',
+        media: 'https://unpkg.com/blockly@10.4.3/media/',
+        toolbox: buildToolbox(),
+        trashcan: true,
+        sounds: false,
+        grid: { spacing: 26, length: 3, colour: '#e3e8ef', snap: false },
+        zoom: { controls: true, wheel: true, startScale: 0.85, maxScale: 2, minScale: 0.35, scaleSpeed: 1.1 },
+        move: { scrollbars: true, drag: true, wheel: true }
+    };
+    var theme = makeTheme();
+    if (theme) opts.theme = theme;
+
+    try {
+        workspace = Blockly.inject('blocklyDiv', opts);
+    } catch (e) {
+        console.error('工作区初始化失败', e);
+        failLoad('渲染器初始化失败：' + e.message);
+        return;
+    }
+
+    workspace.addChangeListener(function (e) {
+        if (e && e.type === Blockly.Events.UI) return;
+        scheduleUpdate();
+    });
+
+    window.addEventListener('resize', function () {
+        if (workspace) Blockly.svgResize(workspace);
+    });
+
+    document.getElementById('btn-demo').addEventListener('click', loadDemo);
+    document.getElementById('btn-mqtt').addEventListener('click', function () { loadXmlDemo(DEMO_MQTT_XML); });
+    document.getElementById('btn-clear').addEventListener('click', function () {
+        if (!workspace) return;
+        workspace.clear();
+        updateOutput();
+    });
+
+    document.getElementById('copy-btn').addEventListener('click', function () {
+        var text = codeOutput.value;
+        var btn = this;
+        function ok() {
+            btn.textContent = '已复制 ✓';
+            setTimeout(function () { btn.textContent = '复制代码'; }, 1500);
+        }
+        function fallback() {
+            codeOutput.removeAttribute('readonly');
+            codeOutput.select();
+            try { document.execCommand('copy'); ok(); }
+            catch (err) { alert('复制失败，请手动全选代码后复制'); }
+            codeOutput.setAttribute('readonly', 'readonly');
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(ok, fallback);
+        } else {
+            fallback();
+        }
+    });
+
+    if (loading) loading.style.display = 'none';
+
+    loadDemo();
+    setTimeout(function () { if (workspace) Blockly.svgResize(workspace); }, 120);
+}
+
+function failLoad(msg) {
+    var l = document.getElementById('loading');
+    if (!l) return;
+    l.innerHTML = '<p style="color:#c0392b;font-size:15px">Blockly 引擎加载失败</p>' +
+        '<small>' + (msg || '本页面使用 Blockly 官方 Geras 渲染器，需要联网加载一次核心库（约 800KB）。') +
+        '<br><br>请检查网络后刷新页面；若处于内网环境，可下载 blockly.min.js 放到同目录，并把脚本地址改为相对路径 "blockly.min.js"。</small>';
+}
+
+/* 依次尝试多个 CDN，任一成功即可 */
+(function loadBlockly() {
+    var srcs = [
+        'https://unpkg.com/blockly@10.4.3/blockly.min.js',
+        'https://cdn.jsdelivr.net/npm/blockly@10.4.3/blockly.min.js',
+        'https://fastly.jsdelivr.net/npm/blockly@10.4.3/blockly.min.js'
+    ];
+    var i = 0;
+
+    function tryNext() {
+        if (i >= srcs.length) { failLoad(); return; }
+        var s = document.createElement('script');
+        s.src = srcs[i++];
+        s.onload = function () { loadMsg(); };
+        s.onerror = function () { s.parentNode && s.parentNode.removeChild(s); tryNext(); };
+        document.head.appendChild(s);
+    }
+
+    function loadMsg() {
+        var done = false;
+        function go() { if (done) return; done = true; boot(); }
+        var m = document.createElement('script');
+        m.src = 'https://unpkg.com/blockly@10.4.3/msg/zh-hans.js';
+        m.onload = go;
+        m.onerror = go;
+        document.head.appendChild(m);
+        setTimeout(go, 1500);
+    }
+
+    tryNext();
+})();
+</script>
+</body>
+</html>

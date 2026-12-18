@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <!-- 关键修复：禁止用户缩放，优化移动端渲染 -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Python 图形化编程工具 (移动端修复版)</title>
+    <script src="https://unpkg.com/blockly/blockly_compressed.js"></script>
+    <script src="https://unpkg.com/blockly/blocks_compressed.js"></script>
+    <script src="https://unpkg.com/blockly/python_compressed.js"></script>
+    <script src="https://unpkg.com/blockly/msg/zh-hans.js"></script>
+    
+    <style>
+        /* 基础重置与移动端优化 */
+        * {
+            box-sizing: border-box;
+            /* 关键修复：禁用移动端默认的点击高亮和长按弹出菜单，防止干扰Blockly拖拽 */
+            -webkit-tap-highlight-color: transparent;
+            -webkit-touch-callout: none;
+        }
+        body { 
+            margin: 0; padding: 0; font-family: 'Segoe UI', sans-serif; 
+            background: #f4f7f9; height: 100vh; display: flex; flex-direction: column; overflow: hidden; 
+            touch-action: none; /* 防止页面随手指滑动 */
+        }
+        header { background: #2c3e50; color: white; padding: 10px 15px; display: flex; justify-content: space-between; align-items: center; z-index: 10; }
+        h1 { margin: 0; font-size: 1rem; font-weight: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .btn-group button { background: #3498db; border: none; color: white; padding: 8px 12px; margin-left: 5px; cursor: pointer; border-radius: 4px; font-size: 0.9rem; }
+        
+        #main-container { display: flex; flex: 1; height: calc(100vh - 50px); position: relative; }
+        
+        /* 关键修复：确保 Blockly 容器有明确的宽高 */
+        #blocklyDiv { flex: 1; width: 100%; height: 100%; position: absolute; top: 0; left: 0; right: 0; bottom: 0; }
+        
+        /* 代码预览面板（移动端可折叠或放在底部，这里保持右侧但限制最小宽度） */
+        #code-pane { width: 40%; min-width: 250px; display: flex; flex-direction: column; border-left: 2px solid #ddd; background: #1e1e1e; color: #d4d4d4; font-family: monospace; z-index: 5; }
+        #code-header { padding: 8px; background: #252526; font-size: 0.8rem; color: #9cdcfe; display: flex; justify-content: space-between; }
+        #code-output { flex: 1; padding: 10px; overflow: auto; white-space: pre-wrap; font-size: 13px; line-height: 1.5; }
+        
+        /* 针对移动端 Flyout 的样式微调，防止排版混乱 */
+        .blocklyFlyout { background-color: #f8f9fa !important; }
+        .blocklyFlyoutScrollbar { display: none !important; } /* 隐藏侧边栏滚动条，节省空间 */
+    </style>
+</head>
+<body>
+
+<header>
+    <h1>🐍 Python 积木编程 (修复版)</h1>
+    <div class="btn-group">
+        <button onclick="runCode()">预览</button>
+        <button onclick="clearWorkspace()">清空</button>
+    </div>
+</header>
+
+<div id="main-container">
+    <div id="blocklyDiv"></div>
+    <div id="code-pane">
+        <div id="code-header">
+            <span>Python 实时预览</span>
+            <button onclick="copyCode()" style="background:none;border:1px solid #555;color:#aaa;font-size:0.7rem;">复制</button>
+        </div>
+        <div id="code-output"># 拖拽积木开始...</div>
+    </div>
+</div>
+
+<xml id="toolbox" style="display: none">
+    <category name="事件" colour="#a55b5b">
+        <block type="event_when_start"></block>
+        <block type="event_on_message"></block>
+    </category>
+    <category name="控制" colour="#5b80a5">
+        <block type="controls_repeat_ext"></block>
+        <block type="controls_if"></block>
+        <block type="controls_ifelse"></block>
+        <block type="controls_for"></block>
+    </category>
+    <category name="逻辑" colour="#5b67a5">
+        <block type="logic_compare"></block>
+        <block type="logic_operation"></block>
+        <block type="logic_boolean"></block>
+    </category>
+    <category name="数学" colour="#5ba55b">
+        <block type="math_number"></block>
+        <block type="math_arithmetic"></block>
+        <block type="math_random_int"></block>
+    </category>
+    <category name="文本" colour="#a55b80">
+        <block type="text"></block>
+        <block type="text_print"></block>
+        <block type="text_join"></block>
+    </category>
+    <category name="变量" colour="#a55b5b" custom="VARIABLE"></category>
+    <category name="函数" colour="#995ba5" custom="PROCEDURE"></category>
+    <sep></sep>
+    <category name="MQTT" colour="#607D8B">
+        <block type="mqtt_connect_full"></block>
+        <block type="mqtt_publish"></block>
+        <block type="mqtt_subscribe"></block>
+        <block type="mqtt_disconnect"></block>
+    </category>
+    <category name="时间" colour="#795548">
+        <block type="time_sleep"></block>
+        <block type="time_now"></block>
+    </category>
+</xml>
+
+<script>
+// ==================== 1. 积木定义 (精简版，保留核心) ====================
+Blockly.Blocks['event_when_start'] = {
+    init: function() {
+        this.appendDummyInput().appendField("当程序启动时");
+        this.setPreviousStatement(true, null);
+        this.setNextStatement(true, null);
+        this.setColour(0);
+    }
+};
+Blockly.Blocks['event_on_message'] = {
+    init: function() {
+        this.appendDummyInput().appendField("当收到消息时");
+        this.appendStatementInput("DO").appendField("执行");
+        this.setPreviousStatement(true, null);
+        this.setNextStatement(true, null);
+        this.setColour(0);
+    }
+};
+Blockly.Blocks['mqtt_connect_full'] = {
+    init: function() {
+        this.appendValueInput("BROKER").setCheck("String").appendField("MQTT服务器");
+        this.appendValueInput("PORT").setCheck("Number").appendField("端口");
+        this.appendValueInput("USERNAME").setCheck("String").appendField("用户名");
+        this.appendValueInput("PASSWORD").setCheck("String").appendField("密码");
+        this.setInputsInline(false);
+        this.setPreviousStatement(true, null);
+        this.setNextStatement(true, null);
+        this.setColour(200);
+    }
+};
+Blockly.Blocks['mqtt_publish'] = {
+    init: function() {
+        this.appendValueInput("TOPIC").setCheck("String").appendField("发布主题");
+        this.appendValueInput("PAYLOAD").setCheck("String").appendField("内容");
+        this.setInputsInline(true);
+        this.setPreviousStatement(true, null);
+        this.setNextStatement(true, null);
+        this.setColour(200);
+    }
+};
+Blockly.Blocks['mqtt_subscribe'] = {
+    init: function() {
+        this.appendValueInput("TOPIC").setCheck("String").appendField("订阅主题");
+        this.setInputsInline(true);
+        this.setPreviousStatement(true, null);
+        this.setNextStatement(true, null);
+        this.setColour(200);
+    }
+};
+Blockly.Blocks['mqtt_disconnect'] = {
+    init: function() {
+        this.appendDummyInput().appendField("MQTT断开连接");
+        this.setPreviousStatement(true, null);
+        this.setNextStatement(true, null);
+        this.setColour(200);
+    }
+};
+Blockly.Blocks['time_sleep'] = {
+    init: function() {
+        this.appendValueInput("SECONDS").setCheck("Number").appendField("等待(秒)");
+        this.setPreviousStatement(true, null);
+        this.setNextStatement(true, null);
+        this.setColour(30);
+    }
+};
+Blockly.Blocks['time_now'] = {
+    init: function() {
+        this.appendDummyInput().appendField("当前时间");
+        this.setOutput(true, "String");
+        this.setColour(30);
+    }
+};
+
+// ==================== 2. 代码生成器 ====================
+const Order = Blockly.Python.ORDER_ATOMIC;
+function addImport(generator, key, statement) { generator.definitions_[key] = statement; }
+
+Blockly.Python.forBlock['event_when_start'] = function() { return 'if __name__ == "__main__":\n'; };
+Blockly.Python.forBlock['event_on_message'] = function(b, g) {
+    var branch = g.statementToCode(b, 'DO') || g.PASS;
+    return `def on_message(data):\n${branch}\n`;
+};
+Blockly.Python.forBlock['mqtt_connect_full'] = function(b, g) {
+    addImport(g, 'import_mqtt', 'import paho.mqtt.client as mqtt');
+    var broker = g.valueToCode(b, 'BROKER', Order) || "'localhost'";
+    var port = g.valueToCode(b, 'PORT', Order) || '1883';
+    var user = g.valueToCode(b, 'USERNAME', Order) || "''";
+    var pwd = g.valueToCode(b, 'PASSWORD', Order) || "''";
+    return `mqtt_client = mqtt.Client()\nmqtt_client.username_pw_set(${user}, ${pwd})\nmqtt_client.connect(${broker}, ${port})\nmqtt_client.loop_start()\n`;
+};
+Blockly.Python.forBlock['mqtt_publish'] = function(b, g) {
+    var topic = g.valueToCode(b, 'TOPIC', Order) || "''";
+    var payload = g.valueToCode(b, 'PAYLOAD', Order) || "''";
+    return `mqtt_client.publish(${topic}, ${payload})\n`;
+};
+Blockly.Python.forBlock['mqtt_subscribe'] = function(b, g) {
+    var topic = g.valueToCode(b, 'TOPIC', Order) || "''";
+    return `mqtt_client.subscribe(${topic})\n`;
+};
+Blockly.Python.forBlock['mqtt_disconnect'] = function() { return 'mqtt_client.loop_stop()\nmqtt_client.disconnect()\n'; };
+Blockly.Python.forBlock['time_sleep'] = function(b, g) {
+    addImport(g, 'import_time', 'import time');
+    var sec = g.valueToCode(b, 'SECONDS', Order) || '1';
+    return `time.sleep(${sec})\n`;
+};
+Blockly.Python.forBlock['time_now'] = function(b, g) {
+    addImport(g, 'import_time', 'import time');
+    return [`time.strftime("%Y-%m-%d %H:%M:%S")`, Order];
+};
+
+// ==================== 3. 初始化工作区 (核心修复区) ====================
+const workspace = Blockly.inject('blocklyDiv', {
+    toolbox: document.getElementById('toolbox'),
+    renderer: 'geras', // 关键修复：使用 geras 渲染器，对移动端和复杂积木排版更稳定
+    grid: {
+        spacing: 20,
+        length: 3,
+        colour: '#ccc',
+        snap: true // 开启网格吸附，防止积木乱放
+    },
+    zoom: {
+        controls: true,
+        wheel: true,
+        startScale: 0.8, // 移动端初始缩放小一点，视野更大
+        maxScale: 2,
+        minScale: 0.3,
+        scaleSpeed: 1.2
+    },
+    trashcan: true,
+    sounds: false, // 关键修复：关闭声音，避免移动端浏览器因未授权音频上下文而报错卡顿
+    move: {
+        scrollbars: true,
+        drag: true,
+        wheel: true
+    }
+});
+
+// 监听变化，实时更新代码
+workspace.addChangeListener(function(event) {
+    if (event.type === Blockly.Events.BLOCK_CHANGE || 
+        event.type === Blockly.Events.BLOCK_CREATE || 
+        event.type === Blockly.Events.BLOCK_DELETE || 
+        event.type === Blockly.Events.BLOCK_MOVE) {
+        runCode();
+    }
+});
+
+function runCode() {
+    const code = Blockly.Python.workspaceToCode(workspace);
+    document.getElementById('code-output').textContent = code || '# 请在左侧拖拽积木开始编程...';
+}
+
+function clearWorkspace() {
+    if(confirm('确定要清空画布吗？')) {
+        workspace.clear();
+        runCode();
+    }
+}
+
+function copyCode() {
+    const code = document.getElementById('code-output').textContent;
+    navigator.clipboard.writeText(code).then(() => alert('代码已复制！'));
+}
+</script>
+</body>
+</html>
